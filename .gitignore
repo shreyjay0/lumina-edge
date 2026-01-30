@@ -1,0 +1,19 @@
+# MacOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Build artifacts
+build/*.app
+
+# Swift
+.build/
+Packages/
+Package.resolved
+.swiftpm/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
