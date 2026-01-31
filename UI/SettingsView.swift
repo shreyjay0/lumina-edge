@@ -71,7 +71,7 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.red)
                     Spacer()
-                    Text("v1.1.0").font(.caption2).foregroundStyle(.tertiary)
+                    Text("v1.1.1").font(.caption2).foregroundStyle(.tertiary)
                 }
                 .padding(12)
             }
@@ -138,9 +138,28 @@ struct DetailView: View {
                 GroupBox {
                     VStack(spacing: 16) {
                         SliderRow(title: "Thickness", value: $state.thickness, range: 1...10, unit: "px")
-                        SliderRow(title: "Glow Radius", value: $state.blurRadius, range: 0...30, unit: "px")
+                        SliderRow(title: "Diffusion", value: $state.blurRadius, range: 0...30, unit: "px")
                     }
                     .padding(8)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Edge Glow")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 4)
+                
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Toggle("Enable Ambient Glow", isOn: $state.isGlowEnabled)
+                        
+                        if state.isGlowEnabled {
+                            Divider().padding(.vertical, 4)
+                            SliderRow(title: "Glow Depth", value: $state.glowWidth, range: 10...150, unit: "pt")
+                        }
+                    }
+                    .padding(12)
                 }
             }
         }
@@ -174,6 +193,8 @@ struct DetailView: View {
                 
                 GroupBox {
                     VStack(spacing: 16) {
+                        Toggle("Stop Animation", isOn: $state.isAnimationStopped)
+                        Divider().padding(.vertical, 4)
                         SliderRow(title: "Speed", value: $state.animationSpeed, range: 0.3...3.0, unit: "x")
                         SliderRow(title: "Spread", value: $state.spread, range: 0.2...1.5, unit: "")
                         SliderRow(title: "Segment Length", value: $state.segmentLength, range: 0.2...1.5, unit: "")
@@ -256,7 +277,7 @@ struct DetailView: View {
     private var modeDescription: String {
         switch state.audioReactiveMode {
         case .alwaysOn: return "Animations flow continuously, reacting when music is played."
-        case .onlyWithAudio: return "Visualizer only appears when audio is detected."
+        // case .onlyWithAudio: return "Visualizer only appears when audio is detected."
         case .disabled: return "Purely manual controls, no audio reactivity."
         }
     }

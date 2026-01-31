@@ -2,6 +2,12 @@ import SwiftUI
 import Combine
 
 enum AnimationPattern: String, CaseIterable, Identifiable {
+    case fluidCascade = "Fluid Cascade"
+    case rhythmicTides = "Rhythmic Tides"
+    case verticalFountain = "Vertical Fountain"
+    case sideFountain = "Side Fountain"
+    case fractalBloom = "Fractal Bloom"
+    case vertexBloom = "Vertex Bloom"
     case nebulaExpansion = "Nebula expansion"
     case solarFlare = "Solar flare"
     case neonTracer = "Neon tracer"
@@ -32,7 +38,6 @@ enum AnimationDirection: String, CaseIterable, Identifiable {
 
 enum AudioReactiveMode: String, CaseIterable, Identifiable {
     case alwaysOn = "Always on"
-    case onlyWithAudio = "Only with audio"
     case disabled = "Disabled"
     
     var id: String { self.rawValue }
@@ -56,12 +61,16 @@ class VisualizerState: ObservableObject {
     @Published var cornerRadius: CGFloat
     @Published var pattern: AnimationPattern
     @Published var isEnabled: Bool
+    @Published var isAnimationStopped: Bool
     @Published var particleOrigin: CGFloat
     @Published var useRoundedTop: Bool
     @Published var useRoundedBottom: Bool
     @Published var useNotch: Bool
     @Published var notchWidth: CGFloat
     @Published var notchHeight: CGFloat
+    
+    @Published var isGlowEnabled: Bool
+    @Published var glowWidth: CGFloat
     
     @Published var animationSpeed: CGFloat
     @Published var direction: AnimationDirection
@@ -81,15 +90,15 @@ class VisualizerState: ObservableObject {
     @Published var smoothedIntensity: Float = 0.0
     
     var hasActiveAudio: Bool {
-        return smoothedIntensity > 0.01
+        return smoothedIntensity > 0.0005
     }
     
     var effectiveIntensity: CGFloat {
         switch audioReactiveMode {
         case .alwaysOn:
             return max(0.3, CGFloat(smoothedIntensity))
-        case .onlyWithAudio:
-            return hasActiveAudio ? CGFloat(smoothedIntensity) : 0.0
+        // case .onlyWithAudio:
+        //    return hasActiveAudio ? CGFloat(smoothedIntensity) : 0.0
         case .disabled:
             return 0.5
         }
@@ -99,8 +108,8 @@ class VisualizerState: ObservableObject {
         switch audioReactiveMode {
         case .alwaysOn:
             return true
-        case .onlyWithAudio:
-            return hasActiveAudio
+        // case .onlyWithAudio:
+        //    return hasActiveAudio
         case .disabled:
             return true
         }
@@ -114,7 +123,7 @@ class VisualizerState: ObservableObject {
         self.thickness = defaults.object(forKey: "thickness") as? CGFloat ?? 1.0
         self.blurRadius = defaults.object(forKey: "blurRadius") as? CGFloat ?? 5.0
         self.cornerRadius = defaults.object(forKey: "cornerRadius") as? CGFloat ?? 24.0
-        self.pattern = AnimationPattern(rawValue: defaults.string(forKey: "pattern") ?? "") ?? .neonTracer
+        self.pattern = AnimationPattern(rawValue: defaults.string(forKey: "pattern") ?? "") ?? .fractalBloom
         self.isEnabled = defaults.object(forKey: "isEnabled") as? Bool ?? true
         self.particleOrigin = defaults.object(forKey: "particleOrigin") as? CGFloat ?? 0.5
         let screen = NSScreen.main
@@ -128,14 +137,22 @@ class VisualizerState: ObservableObject {
         self.notchWidth = defaults.object(forKey: "notchWidth") as? CGFloat ?? (screenWidth < 1500 ? 180.0 : 210.0)
         self.notchHeight = defaults.object(forKey: "notchHeight") as? CGFloat ?? (hasHardwareNotch ? safeTop : 32.0)
         
+        self.isGlowEnabled = defaults.object(forKey: "isGlowEnabled") as? Bool ?? false
+        self.glowWidth = defaults.object(forKey: "glowWidth") as? CGFloat ?? 12.0
+        
+        self.isAnimationStopped = defaults.object(forKey: "isAnimationStopped") as? Bool ?? false
         self.animationSpeed = defaults.object(forKey: "animationSpeed") as? CGFloat ?? 1.0
         self.direction = AnimationDirection(rawValue: defaults.string(forKey: "direction") ?? "") ?? .clockwise
         self.spread = defaults.object(forKey: "spread") as? CGFloat ?? 0.5
         self.segmentLength = defaults.object(forKey: "segmentLength") as? CGFloat ?? 0.5
-        self.audioReactiveMode = AudioReactiveMode(rawValue: defaults.string(forKey: "audioReactiveMode") ?? "") ?? .alwaysOn
         self.bassReactivity = defaults.object(forKey: "bassReactivity") as? CGFloat ?? 1.0
         self.midReactivity = defaults.object(forKey: "midReactivity") as? CGFloat ?? 0.7
         self.highReactivity = defaults.object(forKey: "highReactivity") as? CGFloat ?? 0.5
+        
+        let modeStr = defaults.string(forKey: "audioReactiveMode") ?? ""
+        var mode = AudioReactiveMode(rawValue: modeStr) ?? .alwaysOn
+        if modeStr == "Only with audio" { mode = .alwaysOn }
+        self.audioReactiveMode = mode
         
         setupPersistence()
     }
@@ -145,6 +162,7 @@ class VisualizerState: ObservableObject {
         $color2.sink { self.defaults.set($0.toHex(), forKey: "color2") }.store(in: &cancellables)
         $color3.sink { self.defaults.set($0.toHex(), forKey: "color3") }.store(in: &cancellables)
         
+        $isAnimationStopped.sink { self.defaults.set($0, forKey: "isAnimationStopped") }.store(in: &cancellables)
         $thickness.sink { self.defaults.set($0, forKey: "thickness") }.store(in: &cancellables)
         $blurRadius.sink { self.defaults.set($0, forKey: "blurRadius") }.store(in: &cancellables)
         $cornerRadius.sink { self.defaults.set($0, forKey: "cornerRadius") }.store(in: &cancellables)
@@ -156,6 +174,9 @@ class VisualizerState: ObservableObject {
         $useNotch.sink { self.defaults.set($0, forKey: "useNotch") }.store(in: &cancellables)
         $notchWidth.sink { self.defaults.set($0, forKey: "notchWidth") }.store(in: &cancellables)
         $notchHeight.sink { self.defaults.set($0, forKey: "notchHeight") }.store(in: &cancellables)
+        
+        $isGlowEnabled.sink { self.defaults.set($0, forKey: "isGlowEnabled") }.store(in: &cancellables)
+        $glowWidth.sink { self.defaults.set($0, forKey: "glowWidth") }.store(in: &cancellables)
         
         $animationSpeed.sink { self.defaults.set($0, forKey: "animationSpeed") }.store(in: &cancellables)
         $direction.sink { self.defaults.set($0.rawValue, forKey: "direction") }.store(in: &cancellables)

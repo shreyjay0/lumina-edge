@@ -1,5 +1,6 @@
 import Cocoa
 import SwiftUI
+import Combine
 
 class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
@@ -18,7 +19,17 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         analyzer = AudioAnalyzer(state: state)
         analyzer?.start()
+        
+        state.$pattern.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$animationSpeed.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$thickness.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$audioReactiveMode.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$isGlowEnabled.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$useNotch.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
+        state.$isAnimationStopped.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
     }
+    
+    var cancellables = Set<AnyCancellable>()
     
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
@@ -72,9 +83,54 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         
         menu.addItem(NSMenuItem.separator())
         
+        let speedSubmenu = NSMenu()
+        let speeds: [(String, CGFloat)] = [("Slow", 0.5), ("Normal", 1.0), ("Fast", 2.0), ("Turbo", 4.0)]
+        for (label, value) in speeds {
+            let item = NSMenuItem(title: label, action: #selector(selectSpeed(_:)), keyEquivalent: "")
+            item.representedObject = value
+            item.state = (abs(state.animationSpeed - value) < 0.1) ? .on : .off
+            speedSubmenu.addItem(item)
+        }
+        let speedItem = NSMenuItem(title: "Animation Speed", action: nil, keyEquivalent: "")
+        speedItem.submenu = speedSubmenu
+        menu.addItem(speedItem)
+        
+        let thicknessSubmenu = NSMenu()
+        let thicknesses: [(String, CGFloat)] = [("Fine", 0.5), ("Thin", 1.0), ("Medium", 2.0), ("Thick", 4.0), ("Ultra", 8.0)]
+        for (label, value) in thicknesses {
+            let item = NSMenuItem(title: label, action: #selector(selectThickness(_:)), keyEquivalent: "")
+            item.representedObject = value
+            item.state = (abs(state.thickness - value) < 0.1) ? .on : .off
+            thicknessSubmenu.addItem(item)
+        }
+        let thicknessItem = NSMenuItem(title: "Line Thickness", action: nil, keyEquivalent: "")
+        thicknessItem.submenu = thicknessSubmenu
+        menu.addItem(thicknessItem)
+        
+        let audioModeSubmenu = NSMenu()
+        for mode in AudioReactiveMode.allCases {
+            let item = NSMenuItem(title: mode.rawValue, action: #selector(selectAudioMode(_:)), keyEquivalent: "")
+            item.representedObject = mode
+            item.state = (state.audioReactiveMode == mode) ? .on : .off
+            audioModeSubmenu.addItem(item)
+        }
+        let audioModeItem = NSMenuItem(title: "Audio Mode", action: nil, keyEquivalent: "")
+        audioModeItem.submenu = audioModeSubmenu
+        menu.addItem(audioModeItem)
+        
+        menu.addItem(NSMenuItem.separator())
+        
+        let glowItem = NSMenuItem(title: "Enable Glow", action: #selector(toggleGlow), keyEquivalent: "g")
+        glowItem.state = state.isGlowEnabled ? .on : .off
+        menu.addItem(glowItem)
+        
         let notchItem = NSMenuItem(title: "Trace Notch", action: #selector(toggleNotch), keyEquivalent: "n")
         notchItem.state = state.useNotch ? .on : .off
         menu.addItem(notchItem)
+        
+        let stopItem = NSMenuItem(title: "Stop Animation", action: #selector(toggleStop), keyEquivalent: "s")
+        stopItem.state = state.isAnimationStopped ? .on : .off
+        menu.addItem(stopItem)
         
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit Lumina Edge", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -119,8 +175,39 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
     
+    @objc func selectSpeed(_ sender: NSMenuItem) {
+        if let speed = sender.representedObject as? CGFloat {
+            state.animationSpeed = speed
+            setupMenu()
+        }
+    }
+    
+    @objc func selectThickness(_ sender: NSMenuItem) {
+        if let thickness = sender.representedObject as? CGFloat {
+            state.thickness = thickness
+            setupMenu()
+        }
+    }
+    
+    @objc func selectAudioMode(_ sender: NSMenuItem) {
+        if let mode = sender.representedObject as? AudioReactiveMode {
+            state.audioReactiveMode = mode
+            setupMenu()
+        }
+    }
+    
+    @objc func toggleGlow() {
+        state.isGlowEnabled.toggle()
+        setupMenu()
+    }
+    
     @objc func toggleNotch() {
         state.useNotch.toggle()
+        setupMenu()
+    }
+    
+    @objc func toggleStop() {
+        state.isAnimationStopped.toggle()
         setupMenu()
     }
     

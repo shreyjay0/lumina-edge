@@ -13,6 +13,9 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
     private var beatThreshold: Float = 0.15
     private var energyHistory: [Float] = []
     private let historySize = 43
+    private var idleTimer: Timer?
+    private var lastAudioTime: Date = Date()
+    private var hasReceivedAudio = false
     
     init(state: VisualizerState) {
         self.state = state
@@ -27,6 +30,8 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
     }
     
     func start() {
+        startIdleTimer()
+        
         SCShareableContent.getWithCompletionHandler { [weak self] content, error in
             guard let self = self, let content = content, error == nil else {
                 return
@@ -38,7 +43,12 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
             
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let config = SCStreamConfiguration()
+            config.width = 1
+            config.height = 1
+            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
             config.capturesAudio = true
+            config.sampleRate = 48000
+            config.channelCount = 2
             config.excludesCurrentProcessAudio = true
             
             self.stream = SCStream(filter: filter, configuration: config, delegate: nil)
@@ -52,12 +62,53 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         }
     }
     
+    private func startIdleTimer() {
+        DispatchQueue.main.async {
+            self.idleTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
+                guard let self = self else { return }
+                let timeSinceAudio = Date().timeIntervalSince(self.lastAudioTime)
+                if timeSinceAudio > 0.5 {
+                    self.generateIdleData()
+                }
+            }
+        }
+    }
+    
+    private func generateIdleData() {
+        // if state.audioReactiveMode == .onlyWithAudio { return }
+        
+        let time = Date().timeIntervalSinceReferenceDate
+        let baseWave = Float(sin(time * 2.0) * 0.3 + 0.35)
+        let bassWave = Float(sin(time * 1.5) * 0.2 + 0.3)
+        let midWave = Float(sin(time * 2.5 + 1.0) * 0.15 + 0.25)
+        let highWave = Float(sin(time * 3.5 + 2.0) * 0.1 + 0.2)
+        
+        var bands = [Float](repeating: 0, count: 32)
+        for i in 0..<32 {
+            bands[i] = Float(sin(time * Double(1 + i) * 0.3 + Double(i) * 0.5) * 0.3 + 0.35)
+        }
+        
+        DispatchQueue.main.async {
+            self.state.bassLevel = self.state.bassLevel * 0.9 + bassWave * 0.1
+            self.state.midLevel = self.state.midLevel * 0.9 + midWave * 0.1
+            self.state.highLevel = self.state.highLevel * 0.9 + highWave * 0.1
+            self.state.audioIntensity = baseWave
+            self.state.smoothedIntensity = self.state.smoothedIntensity * 0.9 + baseWave * 0.1
+            self.state.frequencyData = bands
+            self.state.beatDetected = false
+        }
+    }
+    
     func stop() {
+        idleTimer?.invalidate()
+        idleTimer = nil
         stream?.stopCapture { _ in }
         stream = nil
     }
     
     func stream(_ stream: SCStream, didOutputAudioSampleBuffer sampleBuffer: CMSampleBuffer) {
+        lastAudioTime = Date()
+        hasReceivedAudio = true
         guard let pcmBuffer = self.pcmBuffer(from: sampleBuffer) else { return }
         self.process(buffer: pcmBuffer)
     }
@@ -120,13 +171,21 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         lastBassEnergy = normalizedBass
         
         var bands = [Float](repeating: 0, count: 32)
-        let binSize = magnitudes.count / 32
+        let numBins = magnitudes.count
+        
         for i in 0..<32 {
-            let start = i * binSize
-            let end = min(start + binSize, magnitudes.count)
-            if start < end {
-                let range = start..<end
-                bands[i] = min(1.0, magnitudes[range].reduce(0, +) / Float(range.count) * 5.0)
+            let startFrac = pow(Double(i) / 32.0, 2.0)
+            let endFrac = pow(Double(i + 1) / 32.0, 2.0)
+            
+            let start = Int(startFrac * Double(numBins))
+            let end = max(start + 1, Int(endFrac * Double(numBins)))
+            
+            if start < numBins {
+                let range = start..<min(end, numBins)
+                let avg = magnitudes[range].reduce(0, +) / Float(range.count)
+                
+                let freqGain = 5.0 + Float(i) * 0.5
+                bands[i] = min(1.0, avg * freqGain)
             }
         }
         

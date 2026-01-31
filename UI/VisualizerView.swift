@@ -13,19 +13,37 @@ struct VisualizerView: View {
     }
     
     private func renderPattern(context: GraphicsContext, size: CGSize, time: Double) {
-        guard state.isEnabled else { return }
+        guard state.isEnabled && !state.isAnimationStopped else { return }
         
         let rect = CGRect(origin: .zero, size: size)
+        let colors = [state.color1, state.color2, state.color3]
         let thickness = state.thickness
         let baseBass = max(0.3, CGFloat(state.bassLevel)) * state.bassReactivity
         let baseMid = max(0.3, CGFloat(state.midLevel)) * state.midReactivity
         let baseHigh = max(0.3, CGFloat(state.highLevel)) * state.highReactivity
+        let baseIntensity = max(0.3, CGFloat(state.smoothedIntensity))
+        let high = state.audioReactiveMode == .disabled ? 0.5 : baseHigh
         let bass = state.audioReactiveMode == .disabled ? 0.5 : baseBass
         let mid = state.audioReactiveMode == .disabled ? 0.5 : baseMid
-        let high = state.audioReactiveMode == .disabled ? 0.5 : baseHigh
-        let intensity = max(0.3, state.effectiveIntensity)
+        let intensity = state.audioReactiveMode == .disabled ? 0.5 : baseIntensity
+        
+        if state.isGlowEnabled {
+            context.drawLayer { subContext in
+                let glowPath = createRectPath(currentRect: rect, currentRadius: state.cornerRadius)
+                let glowGradient = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: colors),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: rect.width, y: rect.height)
+                )
+                
+                let glowIntensity = intensity * (1.0 + bass * 0.5)
+                subContext.opacity = Double(glowIntensity) * 0.6
+                subContext.addFilter(.blur(radius: state.glowWidth * 0.5))
+                subContext.stroke(glowPath, with: glowGradient, style: .init(lineWidth: state.glowWidth, lineCap: .round, lineJoin: .round))
+            }
+        }
+
         let speed = state.animationSpeed
-        let colors = [state.color1, state.color2, state.color3]
         let beat = state.beatDetected
         
         switch state.pattern {
@@ -55,6 +73,18 @@ struct VisualizerView: View {
             renderParticleNexus(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
         case .cosmicVortex:
             renderCosmicVortex(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .fractalBloom:
+            renderFractalBloom(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .verticalFountain:
+            renderVerticalFountain(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .sideFountain:
+            renderSideFountain(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .fluidCascade:
+            renderFluidCascade(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .rhythmicTides:
+            renderRhythmicTides(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
+        case .vertexBloom:
+            renderVertexBloom(context: context, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, intensity: intensity, colors: colors, time: time, speed: speed, beat: beat)
         }
     }
     
@@ -189,49 +219,54 @@ struct VisualizerView: View {
     
     private func renderSpectrumTicks(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            subContext.clip(to: edgePath(rect: rect, thickness: thickness + bass * 10), style: .init(eoFill: true))
+            let clipThickness = 120 * max(0.5, state.spread)
+            subContext.clip(to: edgePath(rect: rect, thickness: clipThickness), style: .init(eoFill: true))
             
-            var topPath = Path()
-            var bottomPath = Path()
-            var leftPath = Path()
-            var rightPath = Path()
-            
+            var fullPath = Path()
             let tickCount = 32
             
-            for i in 0..<tickCount {
-                let val = CGFloat(state.frequencyData[i]) * 40 * (1.0 + bass * 0.5)
-                let beatBoost: CGFloat = beat ? 1.3 : 1.0
-                let height = val * beatBoost * state.spread
-                
-                let xTop = rect.width * CGFloat(i) / CGFloat(tickCount)
-                topPath.move(to: CGPoint(x: xTop, y: 0))
-                topPath.addLine(to: CGPoint(x: xTop, y: height))
-                
-                let xBottom = rect.width * CGFloat(tickCount - 1 - i) / CGFloat(tickCount)
-                bottomPath.move(to: CGPoint(x: xBottom, y: rect.height))
-                bottomPath.addLine(to: CGPoint(x: xBottom, y: rect.height - height))
-                
-                let yLeft = rect.height * CGFloat(i) / CGFloat(tickCount)
-                leftPath.move(to: CGPoint(x: 0, y: yLeft))
-                leftPath.addLine(to: CGPoint(x: height * 0.7, y: yLeft))
-                
-                let yRight = rect.height * CGFloat(tickCount - 1 - i) / CGFloat(tickCount)
-                rightPath.move(to: CGPoint(x: rect.width, y: yRight))
-                rightPath.addLine(to: CGPoint(x: rect.width - height * 0.7, y: yRight))
+            let w = rect.width
+            let h = rect.height
+            let nw = state.notchWidth
+            let nh = state.notchHeight
+            let s5 = w + 2 * nh
+            
+            let segments: [(start: CGFloat, length: CGFloat)] = [
+                (0, s5),
+                (s5, h),
+                (s5 + h, w),
+                (s5 + h + w, h)
+            ]
+            
+            for segment in segments {
+                for i in 0..<tickCount {
+                    let idleVal = 0.05 + 0.05 * sin(time * 1.5 + Double(i) * 0.3)
+                    let audioVal = CGFloat(state.frequencyData[i])
+                    let val = max(audioVal, CGFloat(idleVal)) * 80 * (1.0 + bass * 0.5)
+                    
+                    let beatBoost: CGFloat = beat ? 1.5 : 1.0
+                    let height = val * beatBoost * state.spread
+                    
+                    let dist = segment.start + (CGFloat(i) / CGFloat(tickCount)) * segment.length
+                    let (basePoint, normal) = edgePointAndNormal(at: dist, rect: rect)
+                    
+                    fullPath.move(to: basePoint)
+                    fullPath.addLine(to: CGPoint(x: basePoint.x + normal.x * height,
+                                               y: basePoint.y + normal.y * height))
+                }
             }
             
-            let gradient = GraphicsContext.Shading.linearGradient(Gradient(colors: colors), startPoint: .zero, endPoint: CGPoint(x: rect.width, y: 0))
-            let lineWidth: CGFloat = 2.0 + bass * 2.0
-            subContext.stroke(topPath, with: gradient, lineWidth: lineWidth)
-            subContext.stroke(bottomPath, with: gradient, lineWidth: lineWidth)
-            subContext.stroke(leftPath, with: gradient, lineWidth: lineWidth)
-            subContext.stroke(rightPath, with: gradient, lineWidth: lineWidth)
+            let gradient = GraphicsContext.Shading.linearGradient(Gradient(colors: colors), startPoint: .zero, endPoint: CGPoint(x: rect.width, y: rect.height))
+            let lineWidth: CGFloat = 2.0 + bass * 3.0
+            subContext.stroke(fullPath, with: gradient, lineWidth: lineWidth)
         }
     }
     
     private func renderOceanSurge(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            subContext.clip(to: edgePath(rect: rect, thickness: thickness + bass * 5), style: .init(eoFill: true))
+            subContext.clip(to: edgePath(rect: rect, thickness: thickness * (1.0 + bass)), style: .init(eoFill: true))
+            
+            let topLength = state.useNotch ? (rect.width + 2 * state.notchHeight) : rect.width
             
             for layer in 0..<3 {
                 var path = Path()
@@ -240,10 +275,15 @@ struct VisualizerView: View {
                 let frequency = 0.03 + Double(mid) * 0.02
                 let waveSpeed = time * Double(speed) * 3.0 * Double(directionMultiplier()) + layerOffset
                 
-                path.move(to: CGPoint(x: 0, y: thickness/2))
-                for x in stride(from: 0, through: rect.width, by: 3) {
-                    let y = sin(Double(x) * frequency + waveSpeed) * amplitude * (beat ? 1.5 : 1.0)
-                    path.addLine(to: CGPoint(x: x, y: thickness/2 + CGFloat(y)))
+                let firstPt = edgePointAndNormal(at: 0, rect: rect).0
+                path.move(to: firstPt)
+                
+                for d in stride(from: 0, through: topLength, by: 4) {
+                    let (basePoint, normal) = edgePointAndNormal(at: d, rect: rect)
+                    let waveOffset = sin(Double(d) * frequency + waveSpeed) * amplitude * (beat ? 1.5 : 1.0)
+                    let p = CGPoint(x: basePoint.x + normal.x * (thickness/2 + CGFloat(waveOffset)),
+                                    y: basePoint.y + normal.y * (thickness/2 + CGFloat(waveOffset)))
+                    path.addLine(to: p)
                 }
                 
                 let opacity = 0.9 - Double(layer) * 0.2
@@ -278,43 +318,38 @@ struct VisualizerView: View {
     
     private func renderFrostFall(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            // Seed a consistent random generator for stateless rendering
-            // In a real game engine we'd update state, but here we derive state from time & index
-            let particleCount = 80
+            let particleCount = 100
             
-            // Audio mods
-            let audioSpeedMod = 1.0 + Double(intensity) * 2.0
-            let audioSizeMod = 1.0 + CGFloat(bass) * 1.5
+            let audioSpeedMod = 1.0 + Double(intensity) * 1.5
+            let audioSizeMod = 1.0 + CGFloat(bass) * 1.2
             
             for i in 0..<particleCount {
-                // Pseudo-random properties based on index
-                let seed = Double(i) * 13.37
+                let h1 = Double((i * 127) % 1000) / 1000.0
+                let h2 = Double((i * 311) % 1000) / 1000.0
+                let h3 = Double((i * 499) % 1000) / 1000.0
                 
-                // Position logic
-                // x: Scattered across width with some sine drift
-                let initialX = CGFloat((seed * 100.0).truncatingRemainder(dividingBy: Double(rect.width)))
-                let driftSpeed = 0.5 + (seed.truncatingRemainder(dividingBy: 1.0)) * 0.5
-                let xDrift = CGFloat(sin(time * driftSpeed + seed)) * 30.0 * (1.0 + mid)
+                let initialX = CGFloat(h1 * Double(rect.width))
+                let driftSpeed = 0.3 + h2 * 0.7
+                let xDrift = CGFloat(sin(time * driftSpeed + h3 * 6.28)) * 40.0 * (1.0 + mid)
                 let x = (initialX + xDrift).truncatingRemainder(dividingBy: rect.width)
                 let finalX = x < 0 ? x + rect.width : x
                 
-                // y: Falling down
-                let fallSpeed = 30.0 + (seed.truncatingRemainder(dividingBy: 40.0)) // Base speed
-                let y = CGFloat(((time * Double(speed) * audioSpeedMod * fallSpeed) + seed * 50.0).truncatingRemainder(dividingBy: Double(rect.height)))
+                let fallSpeed = 20.0 + h2 * 60.0 + h3 * 20.0
+                let yOffset = h3 * Double(rect.height)
+                let y = CGFloat(((time * Double(speed) * audioSpeedMod * fallSpeed) + yOffset).truncatingRemainder(dividingBy: Double(rect.height)))
                 
-                // Appearance
-                let sizeSeed = (Int(seed) % 3)
-                let isFlake = sizeSeed == 0
-                let baseSize = isFlake ? 12.0 : 4.0
-                let size = baseSize * audioSizeMod * CGFloat(0.8 + (seed.truncatingRemainder(dividingBy: 0.4)))
+                let isFlake = ((i * 13) % 7) < 2
+                let baseSize = isFlake ? 10.0 : 3.0
+                let size = baseSize * audioSizeMod * CGFloat(0.7 + h2 * 0.6)
                 
-                let opacity = 0.4 + (seed.truncatingRemainder(dividingBy: 0.4)) + Double(high) * 0.3
-                let color = colors[i % colors.count].opacity(opacity)
+                let opacity = 0.3 + h3 * 0.5 + Double(high) * 0.3
+                let colorHash = Int(h1 * 811.0)
+                let color = colors[colorHash % colors.count].opacity(opacity)
                 
                 if isFlake {
-                    let rotation = Angle.degrees(time * 50.0 * (i % 2 == 0 ? 1.0 : -1.0) + seed)
+                    let rotation = Angle.degrees(time * 40.0 * (i % 2 == 0 ? 1.0 : -1.0) + h1 * 360.0)
                     let path = snowflakePath(center: CGPoint(x: finalX, y: y), size: size, rotation: CGFloat(rotation.radians))
-                    subContext.stroke(path, with: .color(color), lineWidth: 1.5)
+                    subContext.stroke(path, with: .color(color), lineWidth: 1.2)
                 } else {
                     subContext.fill(Path(ellipseIn: CGRect(x: finalX - size/2, y: y - size/2, width: size, height: size)), with: .color(color))
                 }
@@ -324,7 +359,7 @@ struct VisualizerView: View {
     
     private func renderEtherealMorph(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            let clipThickness = thickness + bass * 10
+            let clipThickness = thickness * (1.0 + bass * 2.0)
             subContext.clip(to: edgePath(rect: rect, thickness: clipThickness), style: .init(eoFill: true))
             
             let blobCount = beat ? 6 : 4
@@ -418,7 +453,7 @@ struct VisualizerView: View {
     
     private func renderCosmicVortex(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            subContext.clip(to: edgePath(rect: rect, thickness: thickness + bass * 8), style: .init(eoFill: true))
+            subContext.clip(to: edgePath(rect: rect, thickness:  thickness * (1.0 + bass * 2.0)), style: .init(eoFill: true))
             
             let rotationSpeed = time * Double(speed) * 0.8 * Double(directionMultiplier()) + Double(bass) * 2.0
             let centerX = rect.midX + 60 * CGFloat(sin(rotationSpeed))
@@ -435,15 +470,403 @@ struct VisualizerView: View {
             }
             
             subContext.fill(Path(rect), with: .radialGradient(Gradient(colors: vortexColors),
-                                                              center: CGPoint(x: centerX, y: centerY),
-                                                              startRadius: 0, endRadius: radius))
+                                                               center: CGPoint(x: centerX, y: centerY),
+                                                               startRadius: 0, endRadius: radius))
         }
     }
     
+    struct Geometry {
+        let total: CGFloat
+        let c1: CGFloat
+        let c2: CGFloat
+        let c3: CGFloat
+        let c4: CGFloat
+        let cornerMidpoints: [CGFloat]
+        let segments: [(CGFloat, (CGFloat) -> (CGPoint, CGPoint))]
+    }
+    
+    private func getGeometry(rect: CGRect) -> Geometry {
+        let w = rect.width
+        let h = rect.height
+        let radius = state.cornerRadius
+        let tl = state.useRoundedTop ? radius : 0
+        let tr = state.useRoundedTop ? radius : 0
+        let bl = state.useRoundedBottom ? radius : 0
+        let br = state.useRoundedBottom ? radius : 0
+        let nw = state.notchWidth
+        let nh = state.notchHeight
+        let nr: CGFloat = 8.0
+        
+        let qLen = nr * 1.35
+        let arcLen = (.pi * radius / 2.0)
+        
+        var segments: [(CGFloat, (CGFloat) -> (CGPoint, CGPoint))] = []
+        
+        let sTopL = (w - nw) / 2.0 - tl - nr
+        segments.append((sTopL, { t in (CGPoint(x: rect.minX + tl + t, y: rect.minY), CGPoint(x: 0, y: 1)) }))
+        
+        if state.useNotch {
+            segments.append((qLen, { t in
+                let p = t / qLen
+                let pInv = 1.0 - p
+                let p0 = CGPoint(x: rect.midX - nw/2 - nr, y: rect.minY)
+                let pc = CGPoint(x: rect.midX - nw/2, y: rect.minY)
+                let p1 = CGPoint(x: rect.midX - nw/2, y: rect.minY + nr)
+                let x = pInv * pInv * p0.x + 2 * pInv * p * pc.x + p * p * p1.x
+                let y = pInv * pInv * p0.y + 2 * pInv * p * pc.y + p * p * p1.y
+                let tx = 2 * pInv * (pc.x - p0.x) + 2 * p * (p1.x - pc.x)
+                let ty = 2 * pInv * (pc.y - p0.y) + 2 * p * (p1.y - pc.y)
+                let m = sqrt(tx * tx + ty * ty)
+                return (CGPoint(x: x, y: y), CGPoint(x: -ty / m, y: tx / m))
+            }))
+            segments.append((nh - nr * 2, { t in (CGPoint(x: rect.midX - nw/2, y: rect.minY + nr + t), CGPoint(x: 1, y: 0)) }))
+            segments.append((qLen, { t in
+                let p = t / qLen
+                let pInv = 1.0 - p
+                let p0 = CGPoint(x: rect.midX - nw/2, y: rect.minY + nh - nr)
+                let pc = CGPoint(x: rect.midX - nw/2, y: rect.minY + nh)
+                let p1 = CGPoint(x: rect.midX - nw/2 + nr, y: rect.minY + nh)
+                let x = pInv * pInv * p0.x + 2 * pInv * p * pc.x + p * p * p1.x
+                let y = pInv * pInv * p0.y + 2 * pInv * p * pc.y + p * p * p1.y
+                let tx = 2 * pInv * (pc.x - p0.x) + 2 * p * (p1.x - pc.x)
+                let ty = 2 * pInv * (pc.y - p0.y) + 2 * p * (p1.y - pc.y)
+                let m = sqrt(tx * tx + ty * ty)
+                return (CGPoint(x: x, y: y), CGPoint(x: -ty / m, y: tx / m))
+            }))
+            segments.append((nw - nr * 2, { t in (CGPoint(x: rect.midX - nw/2 + nr + t, y: rect.minY + nh), CGPoint(x: 0, y: -1)) }))
+            segments.append((qLen, { t in
+                let p = t / qLen
+                let pInv = 1.0 - p
+                let p0 = CGPoint(x: rect.midX + nw/2 - nr, y: rect.minY + nh)
+                let pc = CGPoint(x: rect.midX + nw/2, y: rect.minY + nh)
+                let p1 = CGPoint(x: rect.midX + nw/2, y: rect.minY + nh - nr)
+                let x = pInv * pInv * p0.x + 2 * pInv * p * pc.x + p * p * p1.x
+                let y = pInv * pInv * p0.y + 2 * pInv * p * pc.y + p * p * p1.y
+                let tx = 2 * pInv * (pc.x - p0.x) + 2 * p * (p1.x - pc.x)
+                let ty = 2 * pInv * (pc.y - p0.y) + 2 * p * (p1.y - pc.y)
+                let m = sqrt(tx * tx + ty * ty)
+                return (CGPoint(x: x, y: y), CGPoint(x: -ty / m, y: tx / m))
+            }))
+            segments.append((nh - nr * 2, { t in (CGPoint(x: rect.midX + nw/2, y: rect.minY + nh - nr - t), CGPoint(x: -1, y: 0)) }))
+            segments.append((qLen, { t in
+                let p = t / qLen
+                let pInv = 1.0 - p
+                let p0 = CGPoint(x: rect.midX + nw/2, y: rect.minY + nr)
+                let pc = CGPoint(x: rect.midX + nw/2, y: rect.minY)
+                let p1 = CGPoint(x: rect.midX + nw/2 + nr, y: rect.minY)
+                let x = pInv * pInv * p0.x + 2 * pInv * p * pc.x + p * p * p1.x
+                let y = pInv * pInv * p0.y + 2 * pInv * p * pc.y + p * p * p1.y
+                let tx = 2 * pInv * (pc.x - p0.x) + 2 * p * (p1.x - pc.x)
+                let ty = 2 * pInv * (pc.y - p0.y) + 2 * p * (p1.y - pc.y)
+                let m = sqrt(tx * tx + ty * ty)
+                return (CGPoint(x: x, y: y), CGPoint(x: -ty / m, y: tx / m))
+            }))
+        }
+ else {
+            segments.append((nw + nr * 2, { t in (CGPoint(x: rect.midX - nw/2 - nr + t, y: rect.minY), CGPoint(x: 0, y: 1)) }))
+        }
+        
+        let sTopR = (w - nw) / 2.0 - tr - nr
+        segments.append((sTopR, { t in (CGPoint(x: rect.midX + nw/2 + nr + t, y: rect.minY), CGPoint(x: 0, y: 1)) }))
+        
+        let d1 = segments.reduce(0) { $0 + $1.0 }
+        
+        if tr > 0 {
+            segments.append((arcLen, { t in
+                let ang = -.pi/2 + (t/arcLen) * (.pi/2)
+                return (CGPoint(x: rect.maxX - tr + cos(ang)*tr, y: rect.minY + tr + sin(ang)*tr), CGPoint(x: -cos(ang), y: -sin(ang)))
+            }))
+        }
+        
+        segments.append((h - tr - br, { t in (CGPoint(x: rect.maxX, y: rect.minY + tr + t), CGPoint(x: -1, y: 0)) }))
+        
+        let d2 = segments.reduce(0) { $0 + $1.0 }
+        
+        if br > 0 {
+            segments.append((arcLen, { t in
+                let ang = (t/arcLen) * (.pi/2)
+                return (CGPoint(x: rect.maxX - br + cos(ang)*br, y: rect.maxY - br + sin(ang)*br), CGPoint(x: -cos(ang), y: -sin(ang)))
+            }))
+        }
+        
+        segments.append((w - br - bl, { t in (CGPoint(x: rect.maxX - br - t, y: rect.maxY), CGPoint(x: 0, y: -1)) }))
+        
+        let d3 = segments.reduce(0) { $0 + $1.0 }
+        
+        if bl > 0 {
+            segments.append((arcLen, { t in
+                let ang = .pi/2 + (t/arcLen) * (.pi/2)
+                return (CGPoint(x: rect.minX + bl + cos(ang)*bl, y: rect.maxY - bl + sin(ang)*bl), CGPoint(x: -cos(ang), y: -sin(ang)))
+            }))
+        }
+        
+        segments.append((h - bl - tl, { t in (CGPoint(x: rect.minX, y: rect.maxY - bl - t), CGPoint(x: 1, y: 0)) }))
+        
+        
+        if tl > 0 {
+            segments.append((arcLen, { t in
+                let ang = .pi + (t/arcLen) * (.pi/2)
+                return (CGPoint(x: rect.minX + tl + cos(ang)*tl, y: rect.minY + tl + sin(ang)*tl), CGPoint(x: -cos(ang), y: -sin(ang)))
+            }))
+        }
+        
+        let total = segments.reduce(0) { $0 + $1.0 }
+        
+        let d4 = total - (tl > 0 ? arcLen : 0)
+        let tlMid = d4 + (tl > 0 ? arcLen / 2.0 : 0)
+        let trMid = d1 + (tr > 0 ? arcLen / 2.0 : 0)
+        let brMid = d2 + (br > 0 ? arcLen / 2.0 : 0)
+        let blMid = d3 + (bl > 0 ? arcLen / 2.0 : 0)
+        
+        return Geometry(total: total, c1: 0, c2: d1, c3: d2, c4: d3, cornerMidpoints: [tlMid, trMid, brMid, blMid], segments: segments)
+    }
+    
+    private func pointAt(distance d: CGFloat, geo: Geometry) -> (CGPoint, CGPoint) {
+        let perimeter = geo.total
+        var curr = d.truncatingRemainder(dividingBy: perimeter)
+        if curr < 0 { curr += perimeter }
+        
+        var accum: CGFloat = 0
+        for seg in geo.segments {
+            if curr < accum + seg.0 {
+                return seg.1(curr - accum)
+            }
+            accum += seg.0
+        }
+        return geo.segments.last!.1(geo.segments.last!.0)
+    }
+    
+    private func renderFractalBloom(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let corners = geo.cornerMidpoints
+            
+            for (i, cornerOffset) in corners.enumerated() {
+                let count = 5 + Int(bass * 6)
+                for j in 0..<count {
+                    let seed = Double(i * 17 + j)
+                    let phase = (time * Double(speed) * 0.5 * (1.0 + Double(j) * 0.07) + seed).truncatingRemainder(dividingBy: 1.0)
+                    let maxTravel = geo.total * 0.25 * state.spread
+                    let travel = CGFloat(phase) * maxTravel
+                    
+                    let segmentCount = 4 + Int(mid * 3)
+                    for k in 0..<segmentCount {
+                        let kOffset = travel + CGFloat(k) * 22.0 * (1.0 + bass)
+                        let life = kOffset / (maxTravel + 60)
+                        
+                        if life < 1.0 {
+                            let length = 80.0 * (1.0 + high) * (1.0 - life)
+                            if length > 2.0 {
+                                let ptsCW = pointsAlongGeo(start: cornerOffset + kOffset, length: length, geo: geo)
+                                if ptsCW.count > 1 {
+                                    var path = Path()
+                                    path.addLines(pts: ptsCW)
+                                    let opacity = Double(1.0 - life) * (0.85 + Double(high) * 0.15)
+                                    let lw = thickness * (3.0 + bass * 5.0) * (1.0 - life)
+                                    subContext.stroke(path, with: .color(colors[j % colors.count].opacity(opacity)), style: .init(lineWidth: lw, lineCap: .round))
+                                }
+                                
+                                let ptsCCW = pointsAlongGeo(start: cornerOffset - kOffset - length, length: length, geo: geo)
+                                if ptsCCW.count > 1 {
+                                    var path = Path()
+                                    path.addLines(pts: ptsCCW)
+                                    let opacity = Double(1.0 - life) * (0.85 + Double(high) * 0.15)
+                                    let lw = thickness * (3.0 + bass * 5.0) * (1.0 - life)
+                                    subContext.stroke(path, with: .color(colors[j % colors.count].opacity(opacity)), style: .init(lineWidth: lw, lineCap: .round))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func renderFluidCascade(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let bottomCenter = geo.c3 + (geo.c4 - geo.c3) / 2.0
+            let lineCount = 18 + Int(bass * 15)
+            
+            for i in 0..<lineCount {
+                let seed = Double(i) * 0.777
+                let xOffset = (CGFloat(i) / CGFloat(lineCount) - 0.5) * rect.width
+                let startPos = bottomCenter + xOffset
+                
+                let phase = (time * Double(speed) * 0.8 + seed).truncatingRemainder(dividingBy: 1.0)
+                let maxDist = geo.total * 0.7 * state.spread
+                let travel = CGFloat(phase) * maxDist
+                
+                let wave = sin(time * 6.0 + Double(i) * 0.9) * 30.0 * Double(mid)
+                
+                let segments = 6 + Int(bass * 6)
+                for k in 0..<segments {
+                    let kOffset = travel + CGFloat(k) * 25.0 * (1.0 + bass)
+                    let life = kOffset / (maxDist + 50)
+                    if life < 1.0 {
+                        let len = 70.0 * (1.0 + mid) * (1.0 - life)
+                        if len > 2.0 {
+                            let upL = startPos - kOffset + CGFloat(wave)
+                            let upR = startPos + kOffset - CGFloat(wave)
+                            
+                            for p in [upL, upR] {
+                                let pts = pointsAlongGeo(start: p, length: len, geo: geo)
+                                if pts.count > 1 {
+                                    var path = Path()
+                                    path.addLines(pts: pts)
+                                    let op = Double(1.0 - life) * (0.8 + Double(bass) * 0.2)
+                                    let lw = thickness * (2.0 + bass * 5.0) * (1.0 - life)
+                                    subContext.stroke(path, with: .color(colors[i % colors.count].opacity(op)), style: .init(lineWidth: lw, lineCap: .round))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func renderRhythmicTides(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let ripples = 10 + Int(mid * 12)
+            
+            for i in 0..<ripples {
+                let seed = Double(i) * 5.67
+                let base = (time * Double(speed) * 0.2 + seed).truncatingRemainder(dividingBy: 1.0) * Double(geo.total)
+                let maxLen = geo.total * 0.4 * state.spread
+                
+                for k in 0..<6 {
+                    let prog = (Double(time * Double(speed) * 0.35) + Double(k)/6.0).truncatingRemainder(dividingBy: 1.0)
+                    let currentOffset = CGFloat(prog) * maxLen
+                    
+                    let start = CGFloat(base) + currentOffset
+                    let (p, _) = pointAt(distance: start, geo: geo)
+                    let weight = 1.0 - (p.y / rect.height)
+                    
+                    let len = 40.0 * (0.5 + high) * (1.0 - prog) * (0.5 + weight * 0.5)
+                    if len > 2.0 {
+                        let pts = pointsAlongGeo(start: start, length: len, geo: geo)
+                        if pts.count > 1 {
+                            var path = Path()
+                            path.addLines(pts: pts)
+                            let op = Double(1.0 - prog) * (0.7 + Double(bass) * 0.3)
+                            let lw = thickness * (2.0 + bass * 6.0) * (0.5 + weight)
+                            subContext.stroke(path, with: .color(colors[i % colors.count].opacity(op)), style: .init(lineWidth: lw, lineCap: .round))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func renderVerticalFountain(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let origins = [geo.c2 / 2.0, geo.c3 + (geo.c4 - geo.c3) / 2.0]
+            renderOverlappingBlooms(context: subContext, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, colors: colors, time: time, speed: speed, geo: geo, origins: origins, reachFactor: 0.12)
+        }
+    }
+
+    private func renderSideFountain(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let leftOrigin = geo.c4 + (geo.total - geo.c4) / 2.0
+            let rightOrigin = geo.c2 + (geo.c3 - geo.c2) / 2.0
+            renderOverlappingBlooms(context: subContext, rect: rect, thickness: thickness, bass: bass, mid: mid, high: high, colors: colors, time: time, speed: speed, geo: geo, origins: [leftOrigin, rightOrigin], reachFactor: 0.15)
+        }
+    }
+
+    private func renderOverlappingBlooms(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, colors: [Color], time: Double, speed: CGFloat, geo: Geometry, origins: [CGFloat], reachFactor: CGFloat, forceDir: CGFloat? = nil) {
+        let s = Double(speed)
+        for (i, origin) in origins.enumerated() {
+            let count = 12 + Int(bass * 14)
+            for j in 0..<count {
+                let seed = Double(i * 197 + j * 83)
+                let pSpeed = 0.25 + (seed.truncatingRemainder(dividingBy: 100) / 100.0) * 0.45
+                let phase = (time * s * pSpeed + (seed / 777.0)).truncatingRemainder(dividingBy: 1.0)
+                
+                let spray = 0.4 + (sin(seed * 0.5) * 0.6)
+                let maxReach = geo.total * reachFactor * state.spread * CGFloat(spray)
+                let reach = CGFloat(pow(phase, 0.75)) * maxReach
+                let len = (15.0 + 45.0 * (seed.truncatingRemainder(dividingBy: 1.0))) * (1.0 - phase) * (1.0 + mid)
+                
+                if len > 1.0 {
+                    let dirs: [CGFloat] = forceDir != nil ? [forceDir!] : [1.0, -1.0]
+                    for dir in dirs {
+                        let start = origin + dir * reach - (dir < 0 ? len : 0)
+                        let pts = pointsAlongGeo(start: start, length: len, geo: geo)
+                        if pts.count > 1 {
+                            var path = Path()
+                            path.addLines(pts: pts)
+                            let op = Double(1.0 - phase) * (0.75 + Double(high) * 0.25)
+                            let lw = thickness * (2.2 + bass * 7.5) * (1.0 - CGFloat(phase))
+                            context.stroke(path, with: .color(colors[j % colors.count].opacity(op)), style: .init(lineWidth: lw, lineCap: .round))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func renderVertexBloom(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
+        context.drawLayer { subContext in
+            let geo = getGeometry(rect: rect)
+            let corners = geo.cornerMidpoints
+            let s = Double(speed)
+            
+            for (i, cornerOffset) in corners.enumerated() {
+                let bloomCount = 12 + Int(bass * 15)
+                for j in 0..<bloomCount {
+                    let seed = Double(i * 131 + j * 79)
+                    let pSpeed = 0.2 + (seed.truncatingRemainder(dividingBy: 100) / 100.0) * 0.4
+                    let phase = (time * s * pSpeed + (seed / 1000.0)).truncatingRemainder(dividingBy: 1.0)
+                    
+                    let pSpread = 0.5 + (sin(seed) * 0.5)
+                    let maxReach = geo.total * (0.05 + 0.1 * pSpread) * state.spread
+                    let currentReach = CGFloat(pow(phase, 0.7)) * maxReach
+                    
+                    let length = (20.0 + 40.0 * seed.truncatingRemainder(dividingBy: 1.0)) * (1.0 - phase) * (1.0 + mid)
+                    
+                    if length > 2.0 {
+                        let ptsCW = pointsAlongGeo(start: cornerOffset + currentReach, length: CGFloat(length), geo: geo)
+                        if ptsCW.count > 1 {
+                            var path = Path()
+                            path.addLines(pts: ptsCW)
+                            let op = Double(1.0 - phase) * (0.7 + Double(high) * 0.3)
+                            let w = thickness * (2.0 + bass * 8.0) * (1.0 - CGFloat(phase))
+                            subContext.stroke(path, with: .color(colors[j % colors.count].opacity(op)), style: .init(lineWidth: w, lineCap: .round))
+                        }
+                        
+                        let ptsCCW = pointsAlongGeo(start: cornerOffset - currentReach - CGFloat(length), length: CGFloat(length), geo: geo)
+                        if ptsCCW.count > 1 {
+                            var path = Path()
+                            path.addLines(pts: ptsCCW)
+                            let op = Double(1.0 - phase) * (0.7 + Double(high) * 0.3)
+                            let w = thickness * (2.0 + bass * 8.0) * (1.0 - CGFloat(phase))
+                            subContext.stroke(path, with: .color(colors[j % colors.count].opacity(op)), style: .init(lineWidth: w, lineCap: .round))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func pointsAlongGeo(start: CGFloat, length: CGFloat, geo: Geometry) -> [CGPoint] {
+        var pts: [CGPoint] = []
+        let step: CGFloat = 1.0
+        for d in stride(from: 0, through: length + 0.5, by: step) {
+            pts.append(pointAt(distance: start + d, geo: geo).0)
+        }
+        return pts
+    }
+    
     private func perimeterLength(rect: CGRect) -> CGFloat {
-        var perimeter = (rect.width + rect.height) * 2
-        if state.useNotch { perimeter += 2 * state.notchHeight }
-        return perimeter
+        return getGeometry(rect: rect).total
+    }
+    
+    private func edgePointAndNormal(at distance: CGFloat, rect: CGRect) -> (CGPoint, CGPoint) {
+        return pointAt(distance: distance, geo: getGeometry(rect: rect))
     }
     
     private func snowflakePath(center: CGPoint, size: CGFloat, rotation: CGFloat) -> Path {
@@ -470,7 +893,7 @@ struct VisualizerView: View {
         return path
     }
     
-    private func createRectPath(currentRect: CGRect, currentRadius: CGFloat) -> Path {
+    private func createRectPath(currentRect: CGRect, currentRadius: CGFloat, nw: CGFloat? = nil, nh: CGFloat? = nil) -> Path {
         var p = Path()
         let tl = state.useRoundedTop ? currentRadius : 0
         let tr = state.useRoundedTop ? currentRadius : 0
@@ -480,8 +903,8 @@ struct VisualizerView: View {
         p.move(to: CGPoint(x: currentRect.minX + tl, y: currentRect.minY))
         
         if state.useNotch {
-            let nw = state.notchWidth
-            let nh = state.notchHeight
+            let nw = nw ?? state.notchWidth
+            let nh = nh ?? state.notchHeight
             let nr: CGFloat = 8.0
             
             p.addLine(to: CGPoint(x: currentRect.midX - nw/2 - nr, y: currentRect.minY))
@@ -519,61 +942,36 @@ struct VisualizerView: View {
         var path = Path()
         
         path.addPath(createRectPath(currentRect: rect, currentRadius: radius))
-        path.addPath(createRectPath(currentRect: rect.insetBy(dx: thickness, dy: thickness), currentRadius: max(0, radius - thickness)))
+        
+        let innerNW = state.useNotch ? state.notchWidth + 2 * thickness : state.notchWidth
+        let innerNH = state.notchHeight
+        
+        path.addPath(createRectPath(currentRect: rect.insetBy(dx: thickness, dy: thickness), 
+                                  currentRadius: max(0, radius - thickness),
+                                  nw: innerNW,
+                                  nh: innerNH))
         
         return path
     }
     
     private func pointsAlongRect(rect: CGRect, startOffset: CGFloat, length: CGFloat) -> [CGPoint] {
-        var points: [CGPoint] = []
-        let w = rect.width
-        let h = rect.height
-        
-        var perimeter = (w + h) * 2
-        let nw = state.notchWidth
-        let nh = state.notchHeight
-        if state.useNotch { perimeter += 2 * nh }
-        
-        for d in stride(from: 0, through: length, by: 4) {
-            let curr = (startOffset + d).truncatingRemainder(dividingBy: perimeter)
-            
-            if state.useNotch {
-                let s1 = w/2 - nw/2
-                let s2 = s1 + nh
-                let s3 = s2 + nw
-                let s4 = s3 + nh
-                let s5 = w + 2 * nh
-                
-                if curr < s1 {
-                    points.append(CGPoint(x: curr, y: 0))
-                } else if curr < s2 {
-                    points.append(CGPoint(x: s1, y: curr - s1))
-                } else if curr < s3 {
-                    points.append(CGPoint(x: s1 + (curr - s2), y: nh))
-                } else if curr < s4 {
-                    points.append(CGPoint(x: s1 + nw, y: nh - (curr - s3)))
-                } else if curr < s5 {
-                    points.append(CGPoint(x: (w/2 + nw/2) + (curr - s4), y: 0))
-                } else if curr < s5 + h {
-                    points.append(CGPoint(x: w, y: curr - s5))
-                } else if curr < s5 + h + w {
-                    points.append(CGPoint(x: w - (curr - (s5 + h)), y: h))
-                } else {
-                    points.append(CGPoint(x: 0, y: h - (curr - (s5 + h + w))))
-                }
-            } else {
-                if curr < w {
-                    points.append(CGPoint(x: curr, y: 0))
-                } else if curr < w + h {
-                    points.append(CGPoint(x: w, y: curr - w))
-                } else if curr < w * 2 + h {
-                    points.append(CGPoint(x: w - (curr - (w + h)), y: h))
-                } else {
-                    points.append(CGPoint(x: 0, y: h - (curr - (w * 2 + h))))
-                }
-            }
+        let geo = getGeometry(rect: rect)
+        var pts: [CGPoint] = []
+        let step: CGFloat = 3.0
+        for d in stride(from: 0, through: length, by: step) {
+            pts.append(pointAt(distance: startOffset + d, geo: geo).0)
         }
-        return points
+        return pts
+    }
+}
+
+extension Path {
+    mutating func addLines(pts points: [CGPoint]) {
+        guard !points.isEmpty else { return }
+        move(to: points[0])
+        for i in 1..<points.count {
+            addLine(to: points[i])
+        }
     }
 }
 
