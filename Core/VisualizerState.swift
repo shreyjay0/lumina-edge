@@ -81,13 +81,15 @@ class VisualizerState: ObservableObject {
     @Published var midReactivity: CGFloat
     @Published var highReactivity: CGFloat
     
-    @Published var audioIntensity: Float = 0.0
-    @Published var frequencyData: [Float] = Array(repeating: 0.0, count: 32)
-    @Published var bassLevel: Float = 0.0
-    @Published var midLevel: Float = 0.0
-    @Published var highLevel: Float = 0.0
-    @Published var beatDetected: Bool = false
-    @Published var smoothedIntensity: Float = 0.0
+    // Main-thread samples are read by the animation timelines. Publishing each
+    // scalar separately would invalidate every settings and overlay view.
+    var audioIntensity: Float = 0.0
+    var frequencyData: [Float] = Array(repeating: 0.0, count: 32)
+    var bassLevel: Float = 0.0
+    var midLevel: Float = 0.0
+    var highLevel: Float = 0.0
+    var beatDetected: Bool = false
+    var smoothedIntensity: Float = 0.0
     
     var hasActiveAudio: Bool {
         return smoothedIntensity > 0.0005

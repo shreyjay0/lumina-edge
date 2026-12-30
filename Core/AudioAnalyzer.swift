@@ -9,13 +9,29 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
     private let fftSize = 1024
     private lazy var fftSetup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD)
     
+    // Reuse scratch storage on the serial capture queue only.
+    private let queue = DispatchQueue(label: "lumina.audio", qos: .userInteractive)
+    private var pcmBufferCache: AVAudioPCMBuffer?
+    private lazy var realIn = [Float](repeating: 0, count: fftSize)
+    private lazy var imagIn = [Float](repeating: 0, count: fftSize)
+    private lazy var realOut = [Float](repeating: 0, count: fftSize)
+    private lazy var imagOut = [Float](repeating: 0, count: fftSize)
+    private lazy var magnitudes = [Float](repeating: 0, count: fftSize / 2)
+    private lazy var bandRanges: [Range<Int>] = {
+        let bins = self.fftSize / 2
+        return (0..<32).map { i in
+            let start = i * i * bins / 1024
+            let end = (i + 1) * (i + 1) * bins / 1024
+            return start..<max(start + 1, end)
+        }
+    }()
+
     private var lastBassEnergy: Float = 0
     private var beatThreshold: Float = 0.15
     private var energyHistory: [Float] = []
     private let historySize = 43
     private var idleTimer: Timer?
     private var lastAudioTime: Date = Date()
-    private var hasReceivedAudio = false
     
     init(state: VisualizerState) {
         self.state = state
@@ -54,7 +70,7 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
             self.stream = SCStream(filter: filter, configuration: config, delegate: nil)
             
             do {
-                try self.stream?.addStreamOutput(self, type: .audio, sampleHandlerQueue: .global(qos: .userInteractive))
+                try self.stream?.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue)
                 self.stream?.startCapture { error in
                 }
             } catch {
@@ -106,22 +122,26 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         stream = nil
     }
     
-    func stream(_ stream: SCStream, didOutputAudioSampleBuffer sampleBuffer: CMSampleBuffer) {
-        lastAudioTime = Date()
-        hasReceivedAudio = true
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .audio else { return }
         guard let pcmBuffer = self.pcmBuffer(from: sampleBuffer) else { return }
         self.process(buffer: pcmBuffer)
     }
     
     private func pcmBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
         guard let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) else { return nil }
-        let audioFormat = AVAudioFormat(cmAudioFormatDescription: formatDescription)
+        let format: AVAudioFormat? = AVAudioFormat(cmAudioFormatDescription: formatDescription)
+        guard let audioFormat = format, audioFormat.commonFormat == .pcmFormatFloat32 else { return nil }
         
         let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: frameCount) else { return nil }
+        if pcmBufferCache?.format != audioFormat || (pcmBufferCache?.frameCapacity ?? 0) < frameCount {
+            pcmBufferCache = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: max(frameCount, AVAudioFrameCount(fftSize)))
+        }
+        guard let buffer = pcmBufferCache else { return nil }
         buffer.frameLength = frameCount
         
-        try? sampleBuffer.copyTo(buffer: buffer)
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer, at: 0, frameCount: Int32(frameCount),
+                                                          into: buffer.mutableAudioBufferList) == noErr else { return nil }
         return buffer
     }
     
@@ -129,16 +149,18 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         guard let channelData = buffer.floatChannelData?[0] else { return }
         let count = min(Int(buffer.frameLength), fftSize)
         
-        let realIn = Array(UnsafeBufferPointer(start: channelData, count: count))
-        let imagIn = [Float](repeating: 0, count: count)
-        var realOut = [Float](repeating: 0, count: count)
-        var imagOut = [Float](repeating: 0, count: count)
-        
+        guard count > 0 else { return }
+        realIn.withUnsafeMutableBufferPointer { samples in
+            guard let base = samples.baseAddress else { return }
+            base.update(from: channelData, count: count)
+            if count < samples.count {
+                base.advanced(by: count).update(repeating: 0, count: samples.count - count)
+            }
+        }
         guard let setup = fftSetup else { return }
         vDSP_DFT_Execute(setup, realIn, imagIn, &realOut, &imagOut)
         
-        var magnitudes = [Float](repeating: 0, count: count / 2)
-        for i in 0..<count/2 {
+        for i in magnitudes.indices {
             magnitudes[i] = sqrt(realOut[i]*realOut[i] + imagOut[i]*imagOut[i])
         }
         
@@ -164,32 +186,23 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         }
         
         let averageEnergy = energyHistory.reduce(0, +) / Float(energyHistory.count)
-        let variance = energyHistory.map { ($0 - averageEnergy) * ($0 - averageEnergy) }.reduce(0, +) / Float(energyHistory.count)
+        let variance = energyHistory.reduce(Float.zero) { sum, energy in
+            let delta = energy - averageEnergy
+            return sum + delta * delta
+        } / Float(energyHistory.count)
         let dynamicThreshold = averageEnergy + sqrt(variance) * 1.5
         
         let beatDetected = normalizedBass > dynamicThreshold && normalizedBass > lastBassEnergy * 1.3 && normalizedBass > 0.2
         lastBassEnergy = normalizedBass
         
-        var bands = [Float](repeating: 0, count: 32)
-        let numBins = magnitudes.count
-        
-        for i in 0..<32 {
-            let startFrac = pow(Double(i) / 32.0, 2.0)
-            let endFrac = pow(Double(i + 1) / 32.0, 2.0)
-            
-            let start = Int(startFrac * Double(numBins))
-            let end = max(start + 1, Int(endFrac * Double(numBins)))
-            
-            if start < numBins {
-                let range = start..<min(end, numBins)
-                let avg = magnitudes[range].reduce(0, +) / Float(range.count)
-                
-                let freqGain = 5.0 + Float(i) * 0.5
-                bands[i] = min(1.0, avg * freqGain)
-            }
+        let bands = bandRanges.enumerated().map { i, range -> Float in
+            let avg = magnitudes[range].reduce(0, +) / Float(range.count)
+            let freqGain = 5.0 + Float(i) * 0.5
+            return min(1.0, avg * freqGain)
         }
-        
+
         DispatchQueue.main.async {
+            self.lastAudioTime = Date()
             let smoothing: Float = 0.3
             self.state.bassLevel = self.state.bassLevel * (1 - smoothing) + normalizedBass * smoothing
             self.state.midLevel = self.state.midLevel * (1 - smoothing) + normalizedMid * smoothing
@@ -198,39 +211,6 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
             self.state.smoothedIntensity = self.state.smoothedIntensity * 0.8 + totalEnergy * 0.2
             self.state.frequencyData = bands
             self.state.beatDetected = beatDetected
-        }
-    }
-}
-
-extension CMSampleBuffer {
-    func copyTo(buffer: AVAudioPCMBuffer) throws {
-        guard let formatDescription = CMSampleBufferGetFormatDescription(self) else { return }
-        let audioFormat = AVAudioFormat(cmAudioFormatDescription: formatDescription)
-        
-        if audioFormat.commonFormat == .pcmFormatFloat32 {
-            try self.withAudioBufferList { audioBufferList, _ in
-                let srcData = audioBufferList.pointee.mBuffers.mData
-                let dstData = buffer.floatChannelData![0]
-                memcpy(dstData, srcData, Int(buffer.frameLength) * MemoryLayout<Float>.size)
-            }
-        }
-    }
-    
-    func withAudioBufferList(_ body: (UnsafePointer<AudioBufferList>, Int) throws -> Void) throws {
-        var bufferList = AudioBufferList()
-        var blockBuffer: CMBlockBuffer?
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            self,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: &bufferList,
-            bufferListSize: MemoryLayout<AudioBufferList>.size,
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-        if status == noErr {
-            try body(&bufferList, MemoryLayout<AudioBufferList>.size)
         }
     }
 }

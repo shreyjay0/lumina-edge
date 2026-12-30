@@ -261,10 +261,12 @@ struct DetailView: View {
                         
                         Divider().padding(.vertical, 4)
                         
-                        HStack(spacing: 20) {
-                            LevelBar(label: "Bass", level: CGFloat(state.bassLevel), color: state.color1)
-                            LevelBar(label: "Mid", level: CGFloat(state.midLevel), color: state.color2)
-                            LevelBar(label: "High", level: CGFloat(state.highLevel), color: state.color3)
+                        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                            HStack(spacing: 20) {
+                                LevelBar(label: "Bass", level: CGFloat(state.bassLevel), color: state.color1)
+                                LevelBar(label: "Mid", level: CGFloat(state.midLevel), color: state.color2)
+                                LevelBar(label: "High", level: CGFloat(state.highLevel), color: state.color3)
+                            }
                         }
                         .padding(.top, 8)
                     }
