@@ -9,7 +9,9 @@ permissions:
 
 jobs:
   installer:
-    runs-on: macos-latest
+    # Run the analyzer natively on Intel before merge and Apple silicon on main.
+    # Both builds also compile and verify both architectures in the installer.
+    runs-on: ${{ github.ref == 'refs/heads/main' && 'macos-latest' || 'macos-15-intel' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
