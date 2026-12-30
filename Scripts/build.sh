@@ -1,4 +1,5 @@
 #!/bin/bash
+set -e
 
 APP_NAME="LuminaEdge"
 BUILD_DIR="build"
@@ -42,9 +43,11 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundleShortVersionString</key>
     <string>1.1.1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>14.2</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Lumina Edge analyzes system audio locally to synchronize lighting with your music.</string>
     <key>LSUIElement</key>
     <string>1</string>
     <key>CFBundleIconFile</key>
@@ -53,13 +56,17 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-swiftc \
+swiftc -O -target "$(uname -m)-apple-macosx14.2" \
     -o "$MACOS_DIR/$APP_NAME" \
     main.swift \
     Core/VisualizerState.swift \
     Core/Color+Hex.swift \
     Core/AppController.swift \
     Core/AudioAnalyzer.swift \
+    Core/SystemAudio.swift Core/AudioWindow.swift Core/LightShow.swift \
+    Core/Rhythm.swift \
+    Core/ScenePreset.swift \
+    UI/Stage.swift \
     UI/SettingsView.swift \
     UI/Components.swift \
     UI/VisualizerView.swift \

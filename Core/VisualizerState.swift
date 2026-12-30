@@ -49,6 +49,29 @@ struct ColorPreset: Identifiable {
 }
 
 class VisualizerState: ObservableObject {
+    var rhythm = Rhythm()
+    @Published var active = false
+    @Published var captureStatus = "Connecting to system audio…"
+    var beginSession: (StageMode) -> Void = { _ in }
+    var retryCapture: () -> Void = {}
+    @Published var scene = ScenePreset()
+    @Published var output = "main"
+    @Published var blackout = false
+    @Published var flashes = false
+    @Published var reduced = UserDefaults.standard.bool(forKey: "stageReduced") {
+        didSet { defaults.set(reduced, forKey: "stageReduced") }
+    }
+    @Published var limit = UserDefaults.standard.object(forKey: "stageLimit") as? Double ?? 0.75 {
+        didSet { defaults.set(limit, forKey: "stageLimit") }
+    }
+    @Published var shows = (try? JSONDecoder().decode([ScenePreset].self,
+        from: UserDefaults.standard.data(forKey: "shows") ?? Data())) ?? [] {
+        didSet { defaults.set(try? JSONEncoder().encode(shows), forKey: "shows") }
+    }
+    @Published var playing: StageMode? = nil
+    var running: Bool { playing != nil }
+    var immersive: Bool { running && playing != .ambient }
+
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 
@@ -81,13 +104,15 @@ class VisualizerState: ObservableObject {
     @Published var midReactivity: CGFloat
     @Published var highReactivity: CGFloat
     
-    @Published var audioIntensity: Float = 0.0
-    @Published var frequencyData: [Float] = Array(repeating: 0.0, count: 32)
-    @Published var bassLevel: Float = 0.0
-    @Published var midLevel: Float = 0.0
-    @Published var highLevel: Float = 0.0
-    @Published var beatDetected: Bool = false
-    @Published var smoothedIntensity: Float = 0.0
+    // Main-thread samples are read by the animation timelines. Publishing each
+    // scalar separately would invalidate every settings and overlay view.
+    var audioIntensity: Float = 0.0
+    var frequencyData: [Float] = Array(repeating: 0.0, count: 32)
+    var bassLevel: Float = 0.0
+    var midLevel: Float = 0.0
+    var highLevel: Float = 0.0
+    var beatDetected: Bool = false
+    var smoothedIntensity: Float = 0.0
     
     var hasActiveAudio: Bool {
         return smoothedIntensity > 0.0005

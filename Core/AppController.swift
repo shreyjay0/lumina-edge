@@ -4,7 +4,7 @@ import Combine
 
 class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
-    var overlayWindow: NSWindow?
+    var overlays: [StageWindow] = []
     var settingsWindow: NSWindow?
     let state = VisualizerState()
     var analyzer: AudioAnalyzer?
@@ -15,10 +15,19 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.accessory)
         
         setupStatusItem()
-        setupOverlay()
+        state.$playing.removeDuplicates().combineLatest(state.$output)
+            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.setupOverlay() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.setupOverlay() }.store(in: &cancellables)
         
         analyzer = AudioAnalyzer(state: state)
+        state.beginSession = { [weak self] mode in self?.analyzer?.beginSession(mode) }
+        analyzer?.onSessionFailure = { [weak self] reason in self?.showCaptureHelp(reason) }
+        state.retryCapture = { [weak self] in self?.analyzer?.start() }
         analyzer?.start()
+        state.$playing.removeDuplicates().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
         
         state.$pattern.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
         state.$animationSpeed.sink { [weak self] _ in self?.setupMenu() }.store(in: &cancellables)
@@ -31,6 +40,8 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     var cancellables = Set<AnyCancellable>()
     
+    func applicationWillTerminate(_ notification: Notification) { analyzer?.stop() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         return false
     }
@@ -53,8 +64,47 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         setupMenu()
     }
     
+    @objc private func toggleSession() {
+        if state.running { state.playing = nil }
+        else { state.beginSession(state.scene.mode) }
+    }
+
+    private func showCaptureHelp(_ reason: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Lumina Edge couldn’t start system audio"
+        alert.informativeText = """
+        \(reason)
+
+        Allow Lumina Edge under Privacy & Security → Screen & System Audio Recording → System Audio Recording Only, then reopen this copy.
+
+        \(Bundle.main.bundlePath)
+        """
+        alert.addButton(withTitle: "Show App and Privacy Settings")
+        alert.addButton(withTitle: "Retry Session")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+        case .alertSecondButtonReturn: state.beginSession(state.scene.mode)
+        default: break
+        }
+    }
+
+    @objc private func retryAudio() { state.retryCapture() }
+
     private func setupMenu() {
         let menu = NSMenu()
+        let session = NSMenuItem(title: state.running ? "End Session" : "Start Session",
+                                 action: #selector(toggleSession), keyEquivalent: "")
+        session.target = self
+        menu.addItem(session)
+        let retry = NSMenuItem(title: "Retry Audio Capture", action: #selector(retryAudio), keyEquivalent: "")
+        retry.target = self
+        menu.addItem(retry)
         
         menu.addItem(NSMenuItem(title: "Settings...", action: #selector(showSettingsMenu), keyEquivalent: ","))
         menu.addItem(NSMenuItem.separator())
@@ -217,30 +267,35 @@ class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     
     
     private func setupOverlay() {
-        let screenRect = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let window = NSWindow(
-            contentRect: screenRect,
-            styleMask: [.borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.level = .statusBar 
-        window.ignoresMouseEvents = true 
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-        window.hasShadow = false
-        
-        let visualizerView = VisualizerView(state: state)
-        let hostingView = NSHostingView(rootView: visualizerView)
-        window.contentView = hostingView
-        
-        window.makeKeyAndOrderFront(nil)
-        self.overlayWindow = window
+        overlays.forEach { $0.orderOut(nil) }
+        overlays.removeAll()
+        if !state.immersive { state.blackout = false }
+        let screens = NSScreen.screens
+        let chosen = screens.filter { state.output == "all" || $0.stageID == state.output }
+        for screen in chosen.isEmpty ? Array(screens.prefix(1)) : chosen {
+            let window = StageWindow(contentRect: screen.frame, styleMask: .borderless,
+                                     backing: .buffered, defer: false)
+            window.setFrame(screen.frame, display: false)
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.level = state.immersive ? .popUpMenu : .statusBar
+            window.ignoresMouseEvents = !state.immersive
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+            window.hasShadow = false
+            window.controls = state.immersive ? state : nil
+            window.contentView = NSHostingView(rootView: VisualizerView(state: state))
+            window.orderFrontRegardless()
+            overlays.append(window)
+        }
+        if state.immersive {
+            settingsWindow?.orderOut(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            overlays.first?.makeKey()
+        }
     }
-    
+
     func showSettings() {
+        if state.immersive { state.playing = nil }
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),

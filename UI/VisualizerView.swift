@@ -4,6 +4,14 @@ struct VisualizerView: View {
     @ObservedObject var state: VisualizerState
     
     var body: some View {
+        if state.running {
+            StageView(state: state)
+        } else if state.isEnabled && !state.isAnimationStopped {
+            edgeView
+        }
+    }
+
+    private var edgeView: some View {
         TimelineView(.animation) { timeline in
             Canvas { context, size in
                 renderPattern(context: context, size: size, time: timeline.date.timeIntervalSinceReferenceDate)
@@ -144,7 +152,8 @@ struct VisualizerView: View {
     
     private func renderNeonTracer(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
-            let perimeter = perimeterLength(rect: rect)
+            let geo = getGeometry(rect: rect)
+            let perimeter = geo.total
             let baseSpeed = 300 * Double(speed) * Double(directionMultiplier())
             let audioSpeed = baseSpeed * (1.0 + Double(bass) * 2.0 + Double(mid))
             let offset = CGFloat(time * audioSpeed).truncatingRemainder(dividingBy: perimeter)
@@ -156,7 +165,7 @@ struct VisualizerView: View {
                 let baseLength: CGFloat = 150
                 let length = baseLength * state.segmentLength * (1.0 + bass * 1.5 + high * 0.5)
                 let tracerPath = Path { p in
-                    p.addLines(self.pointsAlongRect(rect: rect, startOffset: start, length: length))
+                    p.addLines(self.pointsAlongRect(geo: geo, startOffset: start, length: length))
                 }
                 let lineWidth = thickness * (2.0 + bass * 3.0)
                 subContext.stroke(tracerPath, with: .color(colors[i % colors.count].opacity(0.8 + Double(high) * 0.2)), style: .init(lineWidth: lineWidth, lineCap: .round))
@@ -166,7 +175,7 @@ struct VisualizerView: View {
                 for i in 0..<4 {
                     let burstStart = CGFloat.random(in: 0..<perimeter)
                     let burstPath = Path { p in
-                        p.addLines(self.pointsAlongRect(rect: rect, startOffset: burstStart, length: 60))
+                        p.addLines(self.pointsAlongRect(geo: geo, startOffset: burstStart, length: 60))
                     }
                     subContext.stroke(burstPath, with: .color(colors[i % colors.count]), style: .init(lineWidth: thickness * 4, lineCap: .round))
                 }
@@ -223,6 +232,7 @@ struct VisualizerView: View {
             subContext.clip(to: edgePath(rect: rect, thickness: clipThickness), style: .init(eoFill: true))
             
             var fullPath = Path()
+            let geo = getGeometry(rect: rect)
             let tickCount = 32
             
             let w = rect.width
@@ -248,7 +258,7 @@ struct VisualizerView: View {
                     let height = val * beatBoost * state.spread
                     
                     let dist = segment.start + (CGFloat(i) / CGFloat(tickCount)) * segment.length
-                    let (basePoint, normal) = edgePointAndNormal(at: dist, rect: rect)
+                    let (basePoint, normal) = pointAt(distance: dist, geo: geo)
                     
                     fullPath.move(to: basePoint)
                     fullPath.addLine(to: CGPoint(x: basePoint.x + normal.x * height,
@@ -266,6 +276,7 @@ struct VisualizerView: View {
         context.drawLayer { subContext in
             subContext.clip(to: edgePath(rect: rect, thickness: thickness * (1.0 + bass)), style: .init(eoFill: true))
             
+            let geo = getGeometry(rect: rect)
             let topLength = state.useNotch ? (rect.width + 2 * state.notchHeight) : rect.width
             
             for layer in 0..<3 {
@@ -275,11 +286,11 @@ struct VisualizerView: View {
                 let frequency = 0.03 + Double(mid) * 0.02
                 let waveSpeed = time * Double(speed) * 3.0 * Double(directionMultiplier()) + layerOffset
                 
-                let firstPt = edgePointAndNormal(at: 0, rect: rect).0
+                let firstPt = pointAt(distance: 0, geo: geo).0
                 path.move(to: firstPt)
                 
                 for d in stride(from: 0, through: topLength, by: 4) {
-                    let (basePoint, normal) = edgePointAndNormal(at: d, rect: rect)
+                    let (basePoint, normal) = pointAt(distance: d, geo: geo)
                     let waveOffset = sin(Double(d) * frequency + waveSpeed) * amplitude * (beat ? 1.5 : 1.0)
                     let p = CGPoint(x: basePoint.x + normal.x * (thickness/2 + CGFloat(waveOffset)),
                                     y: basePoint.y + normal.y * (thickness/2 + CGFloat(waveOffset)))
@@ -392,7 +403,8 @@ struct VisualizerView: View {
     private func renderDigitalMatrix(context: GraphicsContext, rect: CGRect, thickness: CGFloat, bass: CGFloat, mid: CGFloat, high: CGFloat, intensity: CGFloat, colors: [Color], time: Double, speed: CGFloat, beat: Bool) {
         context.drawLayer { subContext in
             subContext.clip(to: edgePath(rect: rect, thickness: thickness), style: .init(eoFill: true))
-            let perimeter = perimeterLength(rect: rect)
+            let geo = getGeometry(rect: rect)
+            let perimeter = geo.total
             
             let baseCount = 15
             let count = baseCount + (beat ? 8 : 0)
@@ -406,7 +418,7 @@ struct VisualizerView: View {
                 let length = baseLength + 100 * CGFloat(cos(seed + time)) * (1.0 + mid) * state.segmentLength
                 let pos = CGFloat(time * audioSpeed).truncatingRemainder(dividingBy: perimeter)
                 
-                let points = pointsAlongRect(rect: rect, startOffset: pos, length: length)
+                let points = pointsAlongRect(geo: geo, startOffset: pos, length: length)
                 if points.count > 1 {
                     var path = Path()
                     path.addLines(points)
@@ -422,15 +434,14 @@ struct VisualizerView: View {
         context.drawLayer { subContext in
             let nodeCount = beat ? 15 : 10
             var nodes: [CGPoint] = []
-            let perimeter = perimeterLength(rect: rect)
+            let geo = getGeometry(rect: rect)
+            let perimeter = geo.total
             
             for i in 0..<nodeCount {
                 let seed = Double(i) * 2.5
                 let audioOffset = Double(bass) * 80.0
                 let offset = (CGFloat(time * Double(speed) * 60) + CGFloat(i) * (perimeter / CGFloat(nodeCount)) + CGFloat(sin(time + seed) * 50) + CGFloat(audioOffset)).truncatingRemainder(dividingBy: perimeter)
-                if let node = pointsAlongRect(rect: rect, startOffset: offset, length: 1).first {
-                    nodes.append(node)
-                }
+                nodes.append(pointAt(distance: offset, geo: geo).0)
             }
             
             for (i, node) in nodes.enumerated() {
@@ -861,14 +872,6 @@ struct VisualizerView: View {
         return pts
     }
     
-    private func perimeterLength(rect: CGRect) -> CGFloat {
-        return getGeometry(rect: rect).total
-    }
-    
-    private func edgePointAndNormal(at distance: CGFloat, rect: CGRect) -> (CGPoint, CGPoint) {
-        return pointAt(distance: distance, geo: getGeometry(rect: rect))
-    }
-    
     private func snowflakePath(center: CGPoint, size: CGFloat, rotation: CGFloat) -> Path {
         var path = Path()
         let arms = 6
@@ -954,8 +957,7 @@ struct VisualizerView: View {
         return path
     }
     
-    private func pointsAlongRect(rect: CGRect, startOffset: CGFloat, length: CGFloat) -> [CGPoint] {
-        let geo = getGeometry(rect: rect)
+    private func pointsAlongRect(geo: Geometry, startOffset: CGFloat, length: CGFloat) -> [CGPoint] {
         var pts: [CGPoint] = []
         let step: CGFloat = 3.0
         for d in stride(from: 0, through: length, by: step) {

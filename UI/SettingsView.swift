@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var selectedTab: SettingsTab? = .appearance
     
     enum SettingsTab: String, CaseIterable, Identifiable {
+        case stage = "Light Show"
         case appearance = "Appearance"
         case animation = "Animation Style"
         case audio = "Audio Reactivity"
@@ -14,6 +15,7 @@ struct SettingsView: View {
         var id: String { self.rawValue }
         var icon: String {
             switch self {
+            case .stage: return "light.beacon.max.fill"
             case .appearance: return "paintbrush.fill"
             case .animation: return "waveform.path"
             case .audio: return "speaker.wave.3.fill"
@@ -95,6 +97,7 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 switch tab {
+                case .stage: StageControls(state: state)
                 case .appearance: appearanceSection
                 case .animation: animationSection
                 case .audio: audioSection
@@ -261,10 +264,12 @@ struct DetailView: View {
                         
                         Divider().padding(.vertical, 4)
                         
-                        HStack(spacing: 20) {
-                            LevelBar(label: "Bass", level: CGFloat(state.bassLevel), color: state.color1)
-                            LevelBar(label: "Mid", level: CGFloat(state.midLevel), color: state.color2)
-                            LevelBar(label: "High", level: CGFloat(state.highLevel), color: state.color3)
+                        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !state.active)) { _ in
+                            HStack(spacing: 20) {
+                                LevelBar(label: "Bass", level: CGFloat(state.bassLevel), color: state.color1)
+                                LevelBar(label: "Mid", level: CGFloat(state.midLevel), color: state.color2)
+                                LevelBar(label: "High", level: CGFloat(state.highLevel), color: state.color3)
+                            }
                         }
                         .padding(.top, 8)
                     }
