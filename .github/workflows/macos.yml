@@ -1,7 +1,7 @@
 name: macOS build and test
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
   workflow_dispatch:
 
 permissions:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   installer:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -17,8 +17,12 @@ jobs:
           persist-credentials: false
       - name: Run audio, rhythm and lighting tests
         run: |
-          swiftc Core/Rhythm.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o "$RUNNER_TEMP/rhythm-tests"
+          swiftc Core/Rhythm.swift Core/PlaybackPolicy.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o "$RUNNER_TEMP/rhythm-tests"
           "$RUNNER_TEMP/rhythm-tests"
+      - name: Exercise delayed audio delivery and output recovery on macOS
+        run: |
+          swiftc -target "$(uname -m)-apple-macosx14.2" Core/*.swift UI/*.swift Tests/AudioAnalyzerTests.swift -o "$RUNNER_TEMP/analyzer-tests"
+          "$RUNNER_TEMP/analyzer-tests"
       - name: Build and package universal app
         run: ./Scripts/distribute.sh
       - name: Verify mounted installer

@@ -2,8 +2,13 @@ import AudioToolbox
 import CoreAudio
 import Foundation
 
+protocol AudioSource: AnyObject {
+    func start(on queue: DispatchQueue, receive: @escaping ([Float], Double) -> Void) throws
+    func stop()
+}
+
 /// A private tap-only device. No hardware inputs or display streams.
-final class SystemAudio {
+final class SystemAudio: AudioSource {
     private var tap: AudioObjectID = 0
     private var device: AudioObjectID = 0
     private var io: AudioDeviceIOProcID?

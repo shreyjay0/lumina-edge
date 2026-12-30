@@ -22,7 +22,7 @@ if [[ ! -f build/.lumina-tested || ! -x "$app/Contents/MacOS/LuminaEdge" ]]; the
         echo "Update Xcode Command Line Tools to use the macOS 14.4 SDK or later."
         exit 1
     fi
-    swiftc Core/Rhythm.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o ./rhythm-tests
+    swiftc Core/Rhythm.swift Core/PlaybackPolicy.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o ./rhythm-tests
     ./rhythm-tests
     bash -e Scripts/build.sh
     test -x "$app/Contents/MacOS/LuminaEdge"

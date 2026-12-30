@@ -3,6 +3,24 @@ import Foundation
 @main
 struct RhythmTests {
     static func main() throws {
+        precondition(PlaybackPolicy.delay(-10) == 0 && PlaybackPolicy.delay(600) == 0.5)
+        precondition(PlaybackPolicy.delay(175) == 0.175)
+        var timing = PlaybackPolicy()
+        precondition(timing.accept(1, rms: 0.1, displayedAt: 1.5))
+        precondition(!timing.accept(0.9, rms: 1, displayedAt: 1.4))
+        precondition(timing.accept(2, rms: 0.001, displayedAt: 2.5))
+        precondition(!timing.conserve(at: 2, enabled: true, battery: true, lowPower: false))
+        precondition(timing.conserve(at: 3, enabled: true, battery: true, lowPower: false))
+        precondition(timing.conserve(at: 3, enabled: true, battery: false, lowPower: true))
+        precondition(!timing.conserve(at: 3, enabled: false, battery: true, lowPower: true))
+        precondition(!timing.conserve(at: 3, enabled: true, battery: false, lowPower: false))
+        precondition(timing.accept(4, rms: 0.2, displayedAt: 4.5))
+        precondition(!timing.conserve(at: 4, enabled: true, battery: true, lowPower: false))
+        precondition(!timing.conserve(at: 5.99, enabled: true, battery: true, lowPower: false))
+        precondition(timing.conserve(at: 6, enabled: true, battery: true, lowPower: false))
+        precondition(!timing.accept(4, rms: 0.5, displayedAt: 6))
+        precondition(timing.conserve(at: 6, enabled: true, battery: true, lowPower: false))
+        print("Delay limits, reordered frames, quiet timing and full-rate recovery passed")
         let window = AudioWindow()
         var packets = [[Float]]()
         let left = (0..<500).map { Float($0) }

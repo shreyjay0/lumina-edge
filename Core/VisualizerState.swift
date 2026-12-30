@@ -50,6 +50,13 @@ struct ColorPreset: Identifiable {
 
 class VisualizerState: ObservableObject {
     var rhythm = Rhythm()
+    @Published var visualDelay = UserDefaults.standard.double(forKey: "visualDelay") {
+        didSet { defaults.set(visualDelay, forKey: "visualDelay") }
+    }
+    @Published var batteryAware = UserDefaults.standard.object(forKey: "batteryAware") as? Bool ?? true {
+        didSet { defaults.set(batteryAware, forKey: "batteryAware") }
+    }
+    @Published var conserving = false
     @Published var active = false
     @Published var captureStatus = "Connecting to system audio…"
     var beginSession: (StageMode) -> Void = { _ in }

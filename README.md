@@ -59,6 +59,12 @@ Move the pointer to the bottom center in DJ or Smart Auto to reveal the live sen
 
 Saving a show stores its mode, palette, sensitivity and intensity. Clicking a saved name starts it. The show brightness ceiling limits visual opacity independently of saved shows. Flashes are off at launch and limited to one accent per second when enabled. Flashing lights can trigger seizures. Use Reduce Motion to suppress flashes, bursts and rapid movement. The macOS Reduce Motion setting also takes precedence.
 
+### Bluetooth sync and power
+
+If lights hit early, raise **Light delay** in Light show or hover at the bottom of DJ mode. Try 100 ms first, then adjust in 5 ms steps up to 500 ms. Reset to zero when using wired speakers. This setting persists across outputs and modes. It only delays the visuals.
+
+Switching the Mac's default audio output reconnects capture automatically, with up to three attempts. **Save power during quiet passages** is on by default. On battery or in Low Power Mode, edge and DJ animation slow to 24 fps after 1.5 seconds of quiet. Audio analysis continues at full speed.
+
 ## Development
 
 ### Prerequisites
@@ -75,7 +81,7 @@ The built app will be in `build/LuminaEdge.app`.
 ### Portable Swift checks
 Run from the repository root on macOS or Linux with Swift installed.
 ```bash
-swiftc Core/Rhythm.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o /tmp/lumina-tests && /tmp/lumina-tests
+swiftc Core/Rhythm.swift Core/PlaybackPolicy.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o /tmp/lumina-tests && /tmp/lumina-tests
 ```
 
 ### Creating a Distribution DMG

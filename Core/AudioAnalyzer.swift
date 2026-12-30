@@ -1,9 +1,12 @@
 import Foundation
 import Accelerate
+import CoreAudio
+import IOKit.ps
 
 final class AudioAnalyzer {
     private let state: VisualizerState
-    private var source: SystemAudio?
+    private var source: AudioSource?
+    private let makeSource: () -> AudioSource
     private let fftSize = AudioWindow.size
     private lazy var fftSetup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD)
     
@@ -26,11 +29,53 @@ final class AudioAnalyzer {
     private var idleTimer: Timer?
     private let queue = DispatchQueue(label: "lumina.audio", qos: .userInteractive)
 
-    init(state: VisualizerState) {
+    private var policy = PlaybackPolicy()
+    private var onBattery = false
+    private var nextPowerCheck = 0.0
+    private var recovery: DispatchWorkItem?
+    private var route = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private lazy var routeChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.outputChanged()
+    }
+
+    func outputChanged() {
+        guard source != nil || recovery != nil else { return }
+        scheduleRecovery(attempt: 1)
+    }
+
+    private func scheduleRecovery(attempt: Int) {
+        recovery?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.connect(attempt: attempt) }
+        recovery = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 1 ? 0.35 : 1.0), execute: work)
+    }
+
+    private func refreshPower() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= nextPowerCheck {
+            nextPowerCheck = now + 10
+            if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+               let supply = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() {
+                onBattery = (supply as String) == kIOPSBatteryPowerValue
+            }
+        }
+        let save = policy.conserve(at: now, enabled: state.batteryAware, battery: onBattery,
+                                   lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+        if save != state.conserving { state.conserving = save }
+    }
+
+    init(state: VisualizerState, makeSource: @escaping () -> AudioSource = { SystemAudio() }) {
+        self.makeSource = makeSource
         self.state = state
+        let listener = routeChanged
+        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &route, .main, listener)
+        if status != noErr { NSLog("Cannot monitor audio output changes (%d)", status) }
     }
     
     deinit {
+        let listener = routeChanged
+        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &route, .main, listener)
         stop()
         if let setup = fftSetup {
             vDSP_DFT_DestroySetup(setup)
@@ -49,11 +94,19 @@ final class AudioAnalyzer {
         state.playing = mode
     }
 
-    func start() {
+    func start() { connect(attempt: 0) }
+
+    private func connect(attempt: Int) {
         stop()
-        let tap = SystemAudio()
+        policy = PlaybackPolicy()
+        refreshPower()
+        queue.async { [weak self] in
+            self?.energyHistory.removeAll(keepingCapacity: true)
+            self?.lastBassEnergy = 0
+        }
+        let tap = makeSource()
         source = tap
-        state.active = false
+        clearLevels()
         state.rhythm = Rhythm()
         state.captureStatus = "Listening for system audio…"
         lastPacket = Date()
@@ -64,6 +117,11 @@ final class AudioAnalyzer {
             }
         } catch {
             stop()
+            if attempt > 0 && attempt < 3 {
+                state.captureStatus = "Reconnecting to audio output…"
+                scheduleRecovery(attempt: attempt + 1)
+                return
+            }
             state.captureStatus = error.localizedDescription
             if state.running {
                 state.playing = nil
@@ -73,31 +131,38 @@ final class AudioAnalyzer {
         }
         idleTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self = self else { return }
+            self.refreshPower()
             let state = self.state
             if let date = self.lastPacket, date.timeIntervalSinceNow < -5 {
                 state.captureStatus = "No audio received · check System Audio Recording Only access"
                 self.lastPacket = nil
             }
             guard state.active, state.rhythm.visibility(Date.timeIntervalSinceReferenceDate) == 0 else { return }
-            state.active = false
-            state.bassLevel = 0
-            state.midLevel = 0
-            state.highLevel = 0
-            state.audioIntensity = 0
-            state.smoothedIntensity = 0
-            state.frequencyData = Array(repeating: 0, count: 32)
-            state.beatDetected = false
+            self.clearLevels()
         }
     }
 
+    private func clearLevels() {
+        state.active = false
+        state.bassLevel = 0
+        state.midLevel = 0
+        state.highLevel = 0
+        state.audioIntensity = 0
+        state.smoothedIntensity = 0
+        state.frequencyData = Array(repeating: 0, count: 32)
+        state.beatDetected = false
+    }
+
     func stop() {
+        recovery?.cancel()
+        recovery = nil
         idleTimer?.invalidate()
         idleTimer = nil
         source?.stop()
         source = nil
     }
 
-    private func process(_ realIn: [Float], rate: Double, tap: SystemAudio) {
+    private func process(_ realIn: [Float], rate: Double, tap: AudioSource) {
         let frames = realIn.count
         var power: Float = 0
         vDSP_measqv(realIn, 1, &power, vDSP_Length(frames))
@@ -147,28 +212,36 @@ final class AudioAnalyzer {
             return min(1.0, avg * freqGain)
         }
 
-        let now = Date.timeIntervalSinceReferenceDate
+        let stamp = ProcessInfo.processInfo.systemUptime
         let bassBin = min(magnitudes.count - 1, max(1, Int(190 * Double(frames) / rate)))
         let low = Double(magnitudes[1...bassBin].max() ?? 0) / Double(frames)
         DispatchQueue.main.async {
             guard self.source === tap else { return }
             self.lastPacket = Date()
-            let gain = self.state.scene.sensitivity
-            self.state.rhythm.update(now, bass: low * 12,
-                                     level: rms * 5, flashes: self.state.flashes,
-                                     sensitivity: gain)
-            if !self.state.active {
-                self.state.captureStatus = "Listening for system audio…"
-                self.state.active = true
+            let delay = PlaybackPolicy.delay(self.state.visualDelay)
+            let deliver = {
+                guard self.source === tap, self.policy.accept(stamp, rms: rms, displayedAt: ProcessInfo.processInfo.systemUptime) else { return }
+                if rms >= PlaybackPolicy.quietThreshold && self.state.conserving { self.state.conserving = false }
+                let now = Date.timeIntervalSinceReferenceDate
+                let gain = self.state.scene.sensitivity
+                self.state.rhythm.update(now, bass: low * 12,
+                                         level: rms * 5, flashes: self.state.flashes,
+                                         sensitivity: gain)
+                if !self.state.active {
+                    self.state.captureStatus = "Listening for system audio…"
+                    self.state.active = true
+                }
+                let smoothing: Float = 0.3
+                self.state.bassLevel = self.state.bassLevel * (1 - smoothing) + normalizedBass * smoothing
+                self.state.midLevel = self.state.midLevel * (1 - smoothing) + normalizedMid * smoothing
+                self.state.highLevel = self.state.highLevel * (1 - smoothing) + normalizedHigh * smoothing
+                self.state.audioIntensity = totalEnergy
+                self.state.smoothedIntensity = self.state.smoothedIntensity * 0.8 + totalEnergy * 0.2
+                self.state.frequencyData = bands
+                self.state.beatDetected = beatDetected
             }
-            let smoothing: Float = 0.3
-            self.state.bassLevel = self.state.bassLevel * (1 - smoothing) + normalizedBass * smoothing
-            self.state.midLevel = self.state.midLevel * (1 - smoothing) + normalizedMid * smoothing
-            self.state.highLevel = self.state.highLevel * (1 - smoothing) + normalizedHigh * smoothing
-            self.state.audioIntensity = totalEnergy
-            self.state.smoothedIntensity = self.state.smoothedIntensity * 0.8 + totalEnergy * 0.2
-            self.state.frequencyData = bands
-            self.state.beatDetected = beatDetected
+            if delay == 0 { deliver() }
+            else { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: deliver) }
         }
     }
 }

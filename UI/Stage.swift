@@ -34,6 +34,10 @@ struct StageControls: View {
             Slider(value: $state.scene.intensity, in: 0...1) { Text("Intensity") }
             Slider(value: $state.scene.sensitivity, in: ScenePreset.sensitivityRange, step: ScenePreset.sensitivityStep) { Text("Sensitivity") }
             Divider()
+            SyncControl(state: state)
+            Toggle("Save power during quiet passages", isOn: $state.batteryAware)
+            Text("On battery or in Low Power Mode, quiet visuals run at up to 24 fps.")
+                .font(.caption).foregroundStyle(.secondary)
             Slider(value: $state.limit, in: 0.1...1) { Text("Show brightness ceiling") }
             Toggle("Reduce motion", isOn: $state.reduced)
             Toggle("Enable flashes for this session", isOn: $state.flashes)
@@ -110,6 +114,21 @@ class StageWindow: NSWindow {
     }
 }
 
+private struct SyncControl: View {
+    @ObservedObject var state: VisualizerState
+    var editing: (Bool) -> Void = { _ in }
+
+    var body: some View {
+        HStack {
+            Slider(value: $state.visualDelay, in: 0...500, step: 5, onEditingChanged: editing) {
+                Text("Light delay")
+            }
+            Text("\(Int(state.visualDelay)) ms").monospacedDigit().frame(width: 58, alignment: .trailing)
+            Button("Reset") { state.visualDelay = 0 }.controlSize(.small)
+        }.help("If Bluetooth audio arrives after the lights, increase the delay. Applies to all modes.")
+    }
+}
+
 private struct LiveSensitivity: View {
     @ObservedObject var state: VisualizerState
     @State private var hovering = false
@@ -138,6 +157,7 @@ private struct LiveSensitivity: View {
                     Image(systemName: "plus")
                 }.accessibilityLabel("Increase sensitivity")
             }.buttonStyle(.plain)
+            SyncControl(state: state) { dragging = $0 }
         }
         .padding(16)
         .frame(width: 340)
@@ -166,7 +186,7 @@ struct StageView: View {
         ZStack(alignment: .topTrailing) {
             if state.immersive { Color.black }
             if state.active && !state.blackout {
-                TimelineView(.animation(minimumInterval: state.immersive ? 1.0 / 60 : 1.0 / 24)) { frame in
+                TimelineView(.animation(minimumInterval: state.immersive && !state.conserving ? 1.0 / 60 : 1.0 / 24)) { frame in
                     let now = frame.date.timeIntervalSinceReferenceDate
                     Canvas { context, size in
                         draw(&context, size, now)

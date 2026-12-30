@@ -12,7 +12,7 @@ struct VisualizerView: View {
     }
 
     private var edgeView: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: state.conserving ? 1.0 / 24 : nil)) { timeline in
             Canvas { context, size in
                 renderPattern(context: context, size: size, time: timeline.date.timeIntervalSinceReferenceDate)
             }
