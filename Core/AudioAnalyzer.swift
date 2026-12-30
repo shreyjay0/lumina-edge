@@ -1,18 +1,12 @@
 import Foundation
-import ScreenCaptureKit
-import AVFoundation
 import Accelerate
 
-class AudioAnalyzer: NSObject, SCStreamOutput {
+final class AudioAnalyzer {
     private let state: VisualizerState
-    private var stream: SCStream?
-    private let fftSize = 1024
+    private var source: SystemAudio?
+    private let fftSize = AudioWindow.size
     private lazy var fftSetup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD)
     
-    // Reuse scratch storage on the serial capture queue only.
-    private let queue = DispatchQueue(label: "lumina.audio", qos: .userInteractive)
-    private var pcmBufferCache: AVAudioPCMBuffer?
-    private lazy var realIn = [Float](repeating: 0, count: fftSize)
     private lazy var imagIn = [Float](repeating: 0, count: fftSize)
     private lazy var realOut = [Float](repeating: 0, count: fftSize)
     private lazy var imagOut = [Float](repeating: 0, count: fftSize)
@@ -27,15 +21,13 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
     }()
 
     private var lastBassEnergy: Float = 0
-    private var beatThreshold: Float = 0.15
     private var energyHistory: [Float] = []
     private let historySize = 43
     private var idleTimer: Timer?
-    private var lastAudioTime: Date = Date()
-    
+    private let queue = DispatchQueue(label: "lumina.audio", qos: .userInteractive)
+
     init(state: VisualizerState) {
         self.state = state
-        super.init()
     }
     
     deinit {
@@ -45,118 +37,72 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         }
     }
     
+    var onSessionFailure: ((String) -> Void)?
+    private var lastPacket: Date?
+
+    func beginSession(_ mode: StageMode) {
+        if source == nil || (lastPacket?.timeIntervalSinceNow ?? -10) < -5 { start() }
+        guard source != nil else {
+            onSessionFailure?(state.captureStatus)
+            return
+        }
+        state.playing = mode
+    }
+
     func start() {
-        startIdleTimer()
-        
-        SCShareableContent.getWithCompletionHandler { [weak self] content, error in
-            guard let self = self, let content = content, error == nil else {
-                return
+        stop()
+        let tap = SystemAudio()
+        source = tap
+        state.active = false
+        state.rhythm = Rhythm()
+        state.captureStatus = "Listening for system audio…"
+        lastPacket = Date()
+        do {
+            try tap.start(on: queue) { [weak self, weak tap] samples, rate in
+                guard let tap = tap else { return }
+                self?.process(samples, rate: rate, tap: tap)
             }
-            
-            guard let display = content.displays.first else {
-                return
+        } catch {
+            stop()
+            state.captureStatus = error.localizedDescription
+            if state.running {
+                state.playing = nil
+                DispatchQueue.main.async { [weak self] in self?.onSessionFailure?(error.localizedDescription) }
             }
-            
-            let filter = SCContentFilter(display: display, excludingWindows: [])
-            let config = SCStreamConfiguration()
-            config.width = 1
-            config.height = 1
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-            config.capturesAudio = true
-            config.sampleRate = 48000
-            config.channelCount = 2
-            config.excludesCurrentProcessAudio = true
-            
-            self.stream = SCStream(filter: filter, configuration: config, delegate: nil)
-            
-            do {
-                try self.stream?.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue)
-                self.stream?.startCapture { error in
-                }
-            } catch {
+            return
+        }
+        idleTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let state = self.state
+            if let date = self.lastPacket, date.timeIntervalSinceNow < -5 {
+                state.captureStatus = "No audio received · check System Audio Recording Only access"
+                self.lastPacket = nil
             }
+            guard state.active, state.rhythm.visibility(Date.timeIntervalSinceReferenceDate) == 0 else { return }
+            state.active = false
+            state.bassLevel = 0
+            state.midLevel = 0
+            state.highLevel = 0
+            state.audioIntensity = 0
+            state.smoothedIntensity = 0
+            state.frequencyData = Array(repeating: 0, count: 32)
+            state.beatDetected = false
         }
     }
-    
-    private func startIdleTimer() {
-        DispatchQueue.main.async {
-            self.idleTimer = Timer.scheduledTimer(withTimeInterval: 0.033, repeats: true) { [weak self] _ in
-                guard let self = self else { return }
-                let timeSinceAudio = Date().timeIntervalSince(self.lastAudioTime)
-                if timeSinceAudio > 0.5 {
-                    self.generateIdleData()
-                }
-            }
-        }
-    }
-    
-    private func generateIdleData() {
-        // if state.audioReactiveMode == .onlyWithAudio { return }
-        
-        let time = Date().timeIntervalSinceReferenceDate
-        let baseWave = Float(sin(time * 2.0) * 0.3 + 0.35)
-        let bassWave = Float(sin(time * 1.5) * 0.2 + 0.3)
-        let midWave = Float(sin(time * 2.5 + 1.0) * 0.15 + 0.25)
-        let highWave = Float(sin(time * 3.5 + 2.0) * 0.1 + 0.2)
-        
-        var bands = [Float](repeating: 0, count: 32)
-        for i in 0..<32 {
-            bands[i] = Float(sin(time * Double(1 + i) * 0.3 + Double(i) * 0.5) * 0.3 + 0.35)
-        }
-        
-        DispatchQueue.main.async {
-            self.state.bassLevel = self.state.bassLevel * 0.9 + bassWave * 0.1
-            self.state.midLevel = self.state.midLevel * 0.9 + midWave * 0.1
-            self.state.highLevel = self.state.highLevel * 0.9 + highWave * 0.1
-            self.state.audioIntensity = baseWave
-            self.state.smoothedIntensity = self.state.smoothedIntensity * 0.9 + baseWave * 0.1
-            self.state.frequencyData = bands
-            self.state.beatDetected = false
-        }
-    }
-    
+
     func stop() {
         idleTimer?.invalidate()
         idleTimer = nil
-        stream?.stopCapture { _ in }
-        stream = nil
+        source?.stop()
+        source = nil
     }
-    
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio else { return }
-        guard let pcmBuffer = self.pcmBuffer(from: sampleBuffer) else { return }
-        self.process(buffer: pcmBuffer)
-    }
-    
-    private func pcmBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
-        guard let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) else { return nil }
-        let format: AVAudioFormat? = AVAudioFormat(cmAudioFormatDescription: formatDescription)
-        guard let audioFormat = format, audioFormat.commonFormat == .pcmFormatFloat32 else { return nil }
-        
-        let frameCount = AVAudioFrameCount(CMSampleBufferGetNumSamples(sampleBuffer))
-        if pcmBufferCache?.format != audioFormat || (pcmBufferCache?.frameCapacity ?? 0) < frameCount {
-            pcmBufferCache = AVAudioPCMBuffer(pcmFormat: audioFormat, frameCapacity: max(frameCount, AVAudioFrameCount(fftSize)))
-        }
-        guard let buffer = pcmBufferCache else { return nil }
-        buffer.frameLength = frameCount
-        
-        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer, at: 0, frameCount: Int32(frameCount),
-                                                          into: buffer.mutableAudioBufferList) == noErr else { return nil }
-        return buffer
-    }
-    
-    private func process(buffer: AVAudioPCMBuffer) {
-        guard let channelData = buffer.floatChannelData?[0] else { return }
-        let count = min(Int(buffer.frameLength), fftSize)
-        
-        guard count > 0 else { return }
-        realIn.withUnsafeMutableBufferPointer { samples in
-            guard let base = samples.baseAddress else { return }
-            base.update(from: channelData, count: count)
-            if count < samples.count {
-                base.advanced(by: count).update(repeating: 0, count: samples.count - count)
-            }
-        }
+
+    private func process(_ realIn: [Float], rate: Double, tap: SystemAudio) {
+        let frames = realIn.count
+        var power: Float = 0
+        vDSP_measqv(realIn, 1, &power, vDSP_Length(frames))
+        let rms = sqrt(Double(power))
+        guard rms > 0.00005 else { return }
         guard let setup = fftSetup else { return }
         vDSP_DFT_Execute(setup, realIn, imagIn, &realOut, &imagOut)
         
@@ -197,12 +143,24 @@ class AudioAnalyzer: NSObject, SCStreamOutput {
         
         let bands = bandRanges.enumerated().map { i, range -> Float in
             let avg = magnitudes[range].reduce(0, +) / Float(range.count)
-            let freqGain = 5.0 + Float(i) * 0.5
+            let freqGain = (5.0 + Float(i) * 0.5) * 20 / Float(frames)
             return min(1.0, avg * freqGain)
         }
 
+        let now = Date.timeIntervalSinceReferenceDate
+        let bassBin = min(magnitudes.count - 1, max(1, Int(190 * Double(frames) / rate)))
+        let low = Double(magnitudes[1...bassBin].max() ?? 0) / Double(frames)
         DispatchQueue.main.async {
-            self.lastAudioTime = Date()
+            guard self.source === tap else { return }
+            self.lastPacket = Date()
+            let gain = self.state.scene.sensitivity
+            self.state.rhythm.update(now, bass: low * 12,
+                                     level: rms * 5, flashes: self.state.flashes,
+                                     sensitivity: gain)
+            if !self.state.active {
+                self.state.captureStatus = "Listening for system audio…"
+                self.state.active = true
+            }
             let smoothing: Float = 0.3
             self.state.bassLevel = self.state.bassLevel * (1 - smoothing) + normalizedBass * smoothing
             self.state.midLevel = self.state.midLevel * (1 - smoothing) + normalizedMid * smoothing

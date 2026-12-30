@@ -4,7 +4,9 @@ struct VisualizerView: View {
     @ObservedObject var state: VisualizerState
     
     var body: some View {
-        if state.isEnabled && !state.isAnimationStopped {
+        if state.running {
+            StageView(state: state)
+        } else if state.isEnabled && !state.isAnimationStopped {
             edgeView
         }
     }

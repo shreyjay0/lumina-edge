@@ -49,6 +49,29 @@ struct ColorPreset: Identifiable {
 }
 
 class VisualizerState: ObservableObject {
+    var rhythm = Rhythm()
+    @Published var active = false
+    @Published var captureStatus = "Connecting to system audio…"
+    var beginSession: (StageMode) -> Void = { _ in }
+    var retryCapture: () -> Void = {}
+    @Published var scene = ScenePreset()
+    @Published var output = "main"
+    @Published var blackout = false
+    @Published var flashes = false
+    @Published var reduced = UserDefaults.standard.bool(forKey: "stageReduced") {
+        didSet { defaults.set(reduced, forKey: "stageReduced") }
+    }
+    @Published var limit = UserDefaults.standard.object(forKey: "stageLimit") as? Double ?? 0.75 {
+        didSet { defaults.set(limit, forKey: "stageLimit") }
+    }
+    @Published var shows = (try? JSONDecoder().decode([ScenePreset].self,
+        from: UserDefaults.standard.data(forKey: "shows") ?? Data())) ?? [] {
+        didSet { defaults.set(try? JSONEncoder().encode(shows), forKey: "shows") }
+    }
+    @Published var playing: StageMode? = nil
+    var running: Bool { playing != nil }
+    var immersive: Bool { running && playing != .ambient }
+
     private var cancellables = Set<AnyCancellable>()
     private let defaults = UserDefaults.standard
 

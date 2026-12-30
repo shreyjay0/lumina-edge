@@ -17,3 +17,5 @@ Package.resolved
 .idea/
 *.swp
 *.swo
+build/.lumina-tested
+/rhythm-tests
