@@ -56,20 +56,23 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-swiftc -O -target "$(uname -m)-apple-macosx14.2" \
-    -o "$MACOS_DIR/$APP_NAME" \
-    main.swift \
-    Core/VisualizerState.swift \
-    Core/Color+Hex.swift \
-    Core/AppController.swift \
-    Core/AudioAnalyzer.swift \
-    Core/SystemAudio.swift Core/AudioWindow.swift Core/LightShow.swift \
-    Core/Rhythm.swift \
-    Core/ScenePreset.swift \
-    UI/Stage.swift \
-    UI/SettingsView.swift \
-    UI/Components.swift \
-    UI/VisualizerView.swift \
-    -sdk $(xcrun --show-sdk-path --sdk macosx)
+sources=(
+    main.swift
+    Core/VisualizerState.swift Core/Color+Hex.swift Core/AppController.swift
+    Core/AudioAnalyzer.swift Core/SystemAudio.swift Core/AudioWindow.swift
+    Core/LightShow.swift Core/Rhythm.swift Core/ScenePreset.swift
+    UI/Stage.swift UI/SettingsView.swift UI/Components.swift UI/VisualizerView.swift
+)
+sdk=$(xcrun --show-sdk-path --sdk macosx)
+if [[ "${UNIVERSAL_BUILD:-0}" == 1 ]]; then
+    slices=$(mktemp -d)
+    trap 'rm -rf "$slices"' EXIT
+    for arch in arm64 x86_64; do
+        swiftc -O -target "$arch-apple-macosx14.2" -sdk "$sdk" "${sources[@]}" -o "$slices/$arch"
+    done
+    lipo -create "$slices/arm64" "$slices/x86_64" -output "$MACOS_DIR/$APP_NAME"
+else
+    swiftc -O -target "$(uname -m)-apple-macosx14.2" -sdk "$sdk" "${sources[@]}" -o "$MACOS_DIR/$APP_NAME"
+fi
 
 echo "Build complete: $BUILD_DIR/$APP_NAME.app"
