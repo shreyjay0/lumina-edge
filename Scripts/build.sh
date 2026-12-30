@@ -2,6 +2,7 @@
 set -e
 
 APP_NAME="LuminaEdge"
+VERSION="2.2.2"
 BUILD_DIR="build"
 CONTENTS_DIR="$BUILD_DIR/$APP_NAME.app/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -41,7 +42,9 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.1</string>
+    <string>$VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
     <key>NSHighResolutionCapable</key>

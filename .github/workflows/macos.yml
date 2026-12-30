@@ -9,12 +9,14 @@ permissions:
 
 jobs:
   installer:
-    # Run the analyzer natively on Intel before merge and Apple silicon on main.
-    # Both builds also compile and verify both architectures in the installer.
-    runs-on: ${{ github.ref == 'refs/heads/main' && 'macos-latest' || 'macos-15-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Run audio, rhythm and lighting tests
@@ -37,12 +39,19 @@ jobs:
           app="$mount/LuminaEdge.app"
           test "$(readlink "$mount/Applications")" = /Applications
           plutil -lint "$app/Contents/Info.plist"
+          version=$(sed -n 's/^VERSION="\(.*\)"$/\1/p' Scripts/build.sh)
+          test -n "$version"
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            test "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" = "$version"
+          done
           codesign --verify --strict --verbose=2 "$app"
           lipo "$app/Contents/MacOS/LuminaEdge" -verify_arch arm64 x86_64
-          shasum -a 256 "$image"
-      - uses: actions/upload-artifact@v4
+          (cd build && shasum -a 256 LuminaEdgeInstaller.dmg | tee LuminaEdgeInstaller.dmg.sha256)
+      - uses: actions/upload-artifact@v7
         with:
-          name: LuminaEdge-macOS
-          path: build/LuminaEdgeInstaller.dmg
+          name: LuminaEdge-${{ matrix.runner }}
+          path: |
+            build/LuminaEdgeInstaller.dmg
+            build/LuminaEdgeInstaller.dmg.sha256
           if-no-files-found: error
           compression-level: 0

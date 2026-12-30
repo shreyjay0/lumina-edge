@@ -73,7 +73,9 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.red)
                     Spacer()
-                    Text("v1.1.1").font(.caption2).foregroundStyle(.tertiary)
+                    if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                        Text("v\(version)").font(.caption2).foregroundStyle(.tertiary)
+                    }
                 }
                 .padding(12)
             }
