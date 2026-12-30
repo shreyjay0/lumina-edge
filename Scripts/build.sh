@@ -53,7 +53,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
 </plist>
 EOF
 
-swiftc \
+swiftc -O \
     -o "$MACOS_DIR/$APP_NAME" \
     main.swift \
     Core/VisualizerState.swift \
