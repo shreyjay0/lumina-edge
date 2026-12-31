@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Stage coordinates use a 1600 × 1000 design space. The preview exporter
 /// consumes these same drawing commands, including the live beat envelopes.
@@ -156,7 +159,9 @@ private extension LightShow {
                 let points = spine.indices.map { j -> CGPoint in
                     let x = Double(j * 10 - 1000)
                     let y = spine[j] + a * fold[j] + a * a * curl[j]
-                    return CGPoint(x: 800 + cs * x - sn * y, y: 500 + sn * x + cs * y)
+                    let rotatedX: Double = 800 + cs * x - sn * y
+                    let rotatedY: Double = 500 + sn * x + cs * y
+                    return CGPoint(x: rotatedX, y: rotatedY)
                 }
                 let width = a == 0 ? 2.4 + impulse * 3 + min(1, treble) : 2.9
                 emit(Mark(points: points, colors: ink, alpha: min(1, alpha * light), width: width))

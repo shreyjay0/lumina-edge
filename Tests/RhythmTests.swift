@@ -27,12 +27,18 @@ struct RhythmTests {
         let right = left.map { $0 + 2 }
         window.consume(left, right, stride: 1, count: 500) { packets.append($0) }
         precondition(packets.isEmpty)
-        let stereo = (500..<2048).flatMap { [Float($0), Float($0 + 2)] }
+        var stereo = [Float]()
+        for frame in 500..<2048 {
+            stereo.append(Float(frame))
+            stereo.append(Float(frame + 2))
+        }
         stereo.withUnsafeBufferPointer { buf in
             let ptr = buf.baseAddress!
             window.consume(ptr, ptr + 1, stride: 2, count: 1548) { packets.append($0) }
         }
-        precondition(packets.count == 2 && packets.flatMap { $0 } == (1...2048).map { Float($0) })
+        let expected: [Float] = (1...2048).map { Float($0) }
+        precondition(packets.count == 2)
+        precondition(packets.joined().elementsEqual(expected))
         // Sustained bass and kicks can both exceed the visual ceiling.
         for gain in [0.35, 1.0, 1.8] {
             var heavy = Rhythm()

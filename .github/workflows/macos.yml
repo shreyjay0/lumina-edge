@@ -21,14 +21,15 @@ jobs:
           persist-credentials: false
       - name: Run audio, rhythm and lighting tests
         run: |
-          swiftc Core/Rhythm.swift Core/PlaybackPolicy.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o "$RUNNER_TEMP/rhythm-tests"
-          "$RUNNER_TEMP/rhythm-tests"
+          ./Scripts/ci-check.sh swiftc Core/Rhythm.swift Core/PlaybackPolicy.swift Core/AudioWindow.swift Core/LightShow.swift Core/ScenePreset.swift Tests/RhythmTests.swift -o "$RUNNER_TEMP/rhythm-tests"
+          ./Scripts/ci-check.sh "$RUNNER_TEMP/rhythm-tests"
       - name: Exercise delayed audio delivery and output recovery on macOS
+        if: ${{ !cancelled() }}
         run: |
-          swiftc -target "$(uname -m)-apple-macosx14.2" Core/*.swift UI/*.swift Tests/AudioAnalyzerTests.swift -o "$RUNNER_TEMP/analyzer-tests"
-          "$RUNNER_TEMP/analyzer-tests"
+          ./Scripts/ci-check.sh swiftc -target "$(uname -m)-apple-macosx14.2" Core/*.swift UI/*.swift Tests/AudioAnalyzerTests.swift -o "$RUNNER_TEMP/analyzer-tests"
+          ./Scripts/ci-check.sh "$RUNNER_TEMP/analyzer-tests"
       - name: Build and package universal app
-        run: ./Scripts/distribute.sh
+        run: ./Scripts/ci-check.sh ./Scripts/distribute.sh
       - name: Verify mounted installer
         run: |
           image=build/LuminaEdgeInstaller.dmg
