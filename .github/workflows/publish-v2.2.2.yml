@@ -1,0 +1,72 @@
+name: Publish Lumina Edge v2.2.2
+on:
+  push:
+    branches: ['release/v2.2.2']
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'shreyjay0/lumina-edge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: shreyjay0/lumina-edge
+      BUILD_SHA: 26ab48676bbab8e79061b84f191142329b335fd2
+      BUILD_RUN: '52936102442'
+    steps:
+      - name: Check tag and successful build against main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for ref in main v2.2.2; do
+            test "$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)" = "$BUILD_SHA"
+          done
+          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" | jq -e --arg sha "$BUILD_SHA" '
+            .conclusion == "success" and .head_sha == $sha and .path == ".github/workflows/macos.yml"'
+      - name: Fetch both verified installers
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_RUN }}
+          pattern: LuminaEdge-macos-26*
+      - name: Check both DMG checksums
+        run: |
+          set -euo pipefail
+          for folder in LuminaEdge-macos-26 LuminaEdge-macos-26-intel; do
+            (
+              cd "$folder"
+              sha256sum LuminaEdgeInstaller.dmg > actual.sha256
+              cmp actual.sha256 LuminaEdgeInstaller.dmg.sha256
+              echo "::notice::$folder $(cat actual.sha256)"
+            )
+          done
+      - name: Publish the universal installer
+        working-directory: LuminaEdge-macos-26
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          ## Lumina Edge 2.2.2
+
+          - Start DJ, Smart Auto, or Ambient from the menu bar. Tune live sensitivity without leaving a show.
+          - Improve kick and drop detection in bass-heavy tracks and delay the lights by up to 500 ms for Bluetooth audio.
+          - Reconnect system audio automatically when the default output changes.
+          - Reduce animation work during quiet passages on battery or in Low Power Mode.
+
+          ## Installation
+
+          Requires macOS 14.2 or later on Apple silicon or Intel. Quit any running copy, open LuminaEdgeInstaller.dmg, and drag LuminaEdge into Applications. Allow system audio recording when prompted. No screen video or microphone access is needed.
+
+          The app is ad hoc signed and has no Apple notarization. If macOS blocks first launch, review the prompt in System Settings → Privacy & Security and proceed only if you trust this download.
+
+          Flashes are optional and off by default. Leave them off if you are sensitive to flashing lights.
+          NOTES
+          printf '\nSHA-256 for the installer\n\n    %s\n' "$(cat actual.sha256)" >> notes.md
+          gh release create v2.2.2 LuminaEdgeInstaller.dmg LuminaEdgeInstaller.dmg.sha256 \
+            --repo "$GH_REPO" --verify-tag --title 'Lumina Edge v2.2.2' --notes-file notes.md
